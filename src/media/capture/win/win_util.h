@@ -57,6 +57,19 @@ class ScopedDpiAwareness {
     DPI_AWARENESS_CONTEXT previous_;
 };
 
+/// 1 ms system timer resolution for the scope, so waits for the next frame
+/// are not quantized to 15.6 ms.
+class ScopedTimerResolution {
+  public:
+    ScopedTimerResolution();
+    ~ScopedTimerResolution();
+    ScopedTimerResolution(const ScopedTimerResolution&) = delete;
+    ScopedTimerResolution& operator=(const ScopedTimerResolution&) = delete;
+
+  private:
+    bool active_;
+};
+
 DesktopRect ToDesktopRect(const RECT& rect);
 
 /// Every monitor in physical pixels (call with per-monitor DPI awareness).

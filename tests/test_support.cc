@@ -154,6 +154,12 @@ SolidColorWindow::SolidColorWindow(int x, int y, int width, int height, uint32_t
     std::this_thread::sleep_for(std::chrono::milliseconds(200));  // Until it is on screen
 }
 
+void SolidColorWindow::MoveTo(int x, int y) {
+    const DPI_AWARENESS_CONTEXT previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    SetWindowPos(static_cast<HWND>(hwnd_), nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SetThreadDpiAwarenessContext(previous);
+}
+
 SolidColorWindow::~SolidColorWindow() {
     DestroyWindow(static_cast<HWND>(hwnd_));
     DeleteObject(static_cast<HBRUSH>(brush_));

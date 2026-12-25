@@ -1,11 +1,15 @@
 #ifndef MVP_CAPTURE_SCREEN_SOURCE_H_
 #define MVP_CAPTURE_SCREEN_SOURCE_H_
 
-#include <cstdint>
 #include <memory>
 #include <string>
 
+#include "base/media_frame.h"
 #include "mvp/record_options.h"
+
+namespace mvp::gpu {
+class GpuDevice;
+}  // namespace mvp::gpu
 
 namespace mvp::capture {
 
@@ -24,15 +28,21 @@ class ScreenSource {
     virtual void Close() = 0;
     virtual int Width() const = 0;
     virtual int Height() const = 0;
+    /// Where the BGRA images live: PixelFormat::kRGB32 in system memory, or
+    /// the domain of the GPU device.
+    virtual PixelFormat Format() const = 0;
     /// Capture method and target, for logs.
     virtual std::string Description() const = 0;
-    /// Writes the current image as BGRA (alpha undefined) into `dst`. Returns
-    /// false only on a failure the source cannot recover from.
-    virtual bool Grab(uint8_t* dst, int stride) = 0;
+    /// Puts the current image into `frame`, or leaves it invalid when there
+    /// is none this time (no image yet, out of memory). Returns false only on
+    /// a failure the source cannot recover from.
+    virtual bool Grab(MediaFrame* frame) = 0;
 };
 
-/// The platform's implementation for `options`.
-std::unique_ptr<ScreenSource> CreateScreenSource(const VideoCaptureOptions& options);
+/// The platform's implementation for `options`. With a `device` (which must
+/// outlive the source) the images stay on that GPU, unless the options ask
+/// for ScreenCaptureMethod::kGdi, the most compatible way.
+std::unique_ptr<ScreenSource> CreateScreenSource(const VideoCaptureOptions& options, gpu::GpuDevice* device);
 
 }  // namespace mvp::capture
 

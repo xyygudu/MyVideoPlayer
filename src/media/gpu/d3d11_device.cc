@@ -1,5 +1,6 @@
 #include "gpu/d3d11_device.h"
 
+#include <algorithm>
 #include <mutex>
 
 extern "C" {
@@ -7,7 +8,9 @@ extern "C" {
 }
 #include <spdlog/spdlog.h>
 
+#include "gpu/d3d11_bgra_converter.h"
 #include "gpu/d3d11_frame_presenter.h"
+#include "gpu/d3d11_render.h"
 #include "gpu/d3d11_util.h"
 #include "gpu/d3d11_video_pass.h"
 // After <d3d11.h> (pulled in above): d3d10_1.h rejects an earlier d3d10.h.
@@ -82,7 +85,15 @@ D3D11GpuDevice::~D3D11GpuDevice() {
     av_buffer_unref(&device_ref_);
 }
 
-std::shared_ptr<GpuDevice> D3D11GpuDevice::Wrap(void* native_device) {
+std::shared_ptr<GpuDevice> D3D11GpuDevice::Wrap(void* native_device) { return WrapDevice(native_device); }
+
+std::shared_ptr<GpuDevice> D3D11GpuDevice::CreateForDisplay(const std::string& display) {
+    const auto native = d3d11::CreateDeviceForDisplay(display);
+    const std::shared_ptr<D3D11GpuDevice> device = native ? WrapDevice(native.Get()) : nullptr;
+    return device && device->video_passes_supported_ ? device : nullptr;
+}
+
+std::shared_ptr<D3D11GpuDevice> D3D11GpuDevice::WrapDevice(void* native_device) {
     auto* device = static_cast<ID3D11Device*>(native_device);
     if (!device) {
         SPDLOG_WARN("GpuDevice(D3D11): null native device");
@@ -103,7 +114,7 @@ std::shared_ptr<GpuDevice> D3D11GpuDevice::Wrap(void* native_device) {
         D3D11_FORMAT_SUPPORT_RENDER_TARGET | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE);
     SPDLOG_INFO("GpuDevice(D3D11): wrapped, GPU video passes {}",
                 passes ? "available" : "unavailable (no NV12 render target)");
-    return std::shared_ptr<GpuDevice>(new D3D11GpuDevice(ref, passes));
+    return std::shared_ptr<D3D11GpuDevice>(new D3D11GpuDevice(ref, passes));
 }
 
 bool D3D11GpuDevice::SupportsDecoder(const AVCodec* codec) const {
@@ -151,6 +162,28 @@ std::unique_ptr<VideoPass> D3D11GpuDevice::CreateVideoPass(VideoKernel kernel) {
 
 std::unique_ptr<FramePresenter> D3D11GpuDevice::CreatePresenter() {
     return std::make_unique<D3D11FramePresenter>(device_ref_);
+}
+
+std::unique_ptr<VideoConverter> D3D11GpuDevice::CreateBgraConverter(int width, int height) {
+    return video_passes_supported_ ? D3D11BgraConverter::Create(device_ref_, width, height) : nullptr;
+}
+
+void D3D11GpuDevice::WritePixels(const MediaFrame& image, int x, int y, MediaFrame* target) {
+    const int left = std::max(x, 0);
+    const int top = std::max(y, 0);
+    const int right = std::min(x + image.width(), target->width());
+    const int bottom = std::min(y + image.height(), target->height());
+    if (left >= right || top >= bottom) {
+        return;
+    }
+    const uint8_t* pixels = image.PlaneData(0) + static_cast<ptrdiff_t>(top - y) * image.PlaneLinesize(0) +
+                            static_cast<ptrdiff_t>(left - x) * 4;
+    const D3D11_BOX box{static_cast<UINT>(left),  static_cast<UINT>(top),    0,
+                        static_cast<UINT>(right), static_cast<UINT>(bottom), 1};
+    AVD3D11VADeviceContext* hwctx = d3d11::DeviceHwctx(device_ref_);
+    const d3d11::ContextLock lock(hwctx);
+    hwctx->device_context->UpdateSubresource(d3d11::FrameTexture(target->RawFrame()), 0, &box, pixels,
+                                             static_cast<UINT>(image.PlaneLinesize(0)), 0);
 }
 
 }  // namespace mvp::gpu

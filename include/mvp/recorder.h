@@ -41,6 +41,7 @@ struct RecordingSources {
     bool system_audio{false};
     bool microphone{false};
     bool camera{false};
+    bool gpu_processing{false};  // Whether the pictures stay on the GPU (see RecordOptions)
 };
 
 /// Screen recorder built on the graph architecture:

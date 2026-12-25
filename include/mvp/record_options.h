@@ -64,6 +64,10 @@ struct RecordOptions {
     /// (RecordResult::kDiskFull), when the output drive has less than this
     /// left: a full disk would cut the file off in the middle.
     int64_t min_free_bytes{200LL * 1024 * 1024};
+    /// Keep the pictures on the GPU from the screen to the encoder. Falls back
+    /// to system memory by itself where that does not work; false (or
+    /// ScreenCaptureMethod::kGdi) forces it, e.g. to rule out driver trouble.
+    bool gpu_processing{true};
 };
 
 }  // namespace mvp

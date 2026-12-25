@@ -14,6 +14,10 @@
 #include "graph/port.h"
 #include "sync/clock.h"
 
+namespace mvp::gpu {
+class GpuDevice;
+}  // namespace mvp::gpu
+
 namespace mvp::graph {
 
 class MediaGraph;
@@ -84,6 +88,8 @@ class LiveSourceNode : public INode {
     /// Waits up to `seconds`; returns early when capture should end.
     void SleepFor(double seconds);
     void PostError(const std::string& detail);
+    /// The graph's GPU device; null when the graph works in system memory.
+    gpu::GpuDevice* GpuDevice() const;
 
   private:
     enum class OpenResult { kPending, kOpened, kFailed };

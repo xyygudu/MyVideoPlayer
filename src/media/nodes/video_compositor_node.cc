@@ -10,6 +10,8 @@ extern "C" {
 }
 #include <spdlog/spdlog.h>
 
+#include "gpu/gpu_device.h"
+#include "graph/media_graph.h"
 #include "video/pixel_ops.h"
 
 namespace mvp::graph {
@@ -21,6 +23,14 @@ constexpr int kOutlineThickness = 2;
 constexpr uint32_t kOutlineColor = 0xFFFFFF;
 
 int EvenFloor(double value) { return static_cast<int>(value) & ~1; }
+
+pixel_ops::BgraImage ImageOf(MediaFrame& frame) {
+    return {frame.PlaneData(0), frame.width(), frame.height(), frame.PlaneLinesize(0)};
+}
+
+bool IsBgra(const VideoFormat& format) {
+    return format.pixel_format == PixelFormat::kRGB32 || format.hw_sw_format == PixelFormat::kRGB32;
+}
 
 }  // namespace
 
@@ -36,8 +46,11 @@ void VideoCompositorNode::DeclareCaps() {
     FormatCaps caps;
     caps.media_type = MediaType::kVideo;
     caps.pixel_formats = {PixelFormat::kRGB32};
-    main_input_->SetCaps(caps);
     overlay_input_->SetCaps(caps);
+    if (const gpu::GpuDevice* device = graph_ ? graph_->GpuDevice() : nullptr) {
+        caps.pixel_formats.push_back(device->Domain());
+    }
+    main_input_->SetCaps(caps);
     output_port_->SetCaps(caps);
 }
 
@@ -47,7 +60,7 @@ bool VideoCompositorNode::Negotiate() {
         return false;
     }
     const MediaFormat& main = main_input_->Format();
-    if (!main.IsVideo() || main.AsVideo().pixel_format != PixelFormat::kRGB32) {
+    if (!main.IsVideo() || !IsBgra(main.AsVideo())) {
         SPDLOG_ERROR("VideoCompositorNode: the main input is not BGRA video");
         return false;
     }
@@ -125,7 +138,7 @@ void VideoCompositorNode::DrainOverlay() {
         }
     }
     if (newest) {
-        ScaleOverlay(newest->AsFrame());
+        PrepareOverlay(newest->AsFrame());
         overlay_pts_ = newest->timestamp().pts;
     }
 }
@@ -145,36 +158,42 @@ VideoCompositorNode::Placement VideoCompositorNode::PlaceOverlay(int source_widt
     return place;
 }
 
-void VideoCompositorNode::ScaleOverlay(const MediaFrame& source) {
+void VideoCompositorNode::PrepareOverlay(const MediaFrame& source) {
     const Placement place = PlaceOverlay(source.width(), source.height());
     if (place.width <= 0 || place.height <= 0) {
         return;
     }
     sws_ = sws_getCachedContext(sws_, source.width(), source.height(), AV_PIX_FMT_BGRA, place.width, place.height,
                                 AV_PIX_FMT_BGRA, SWS_BILINEAR, nullptr, nullptr, nullptr);
-    MediaFrame scaled = sws_ ? overlay_pool_.Acquire(place.width, place.height, AV_PIX_FMT_BGRA) : MediaFrame();
-    if (!scaled.IsValid()) {
+    MediaFrame scaled = sws_ ? scaled_pool_.Acquire(place.width, place.height, AV_PIX_FMT_BGRA) : MediaFrame();
+    MediaFrame framed = overlay_pool_.Acquire(place.width + 2 * kOutlineThickness,
+                                              place.height + 2 * kOutlineThickness, AV_PIX_FMT_BGRA);
+    if (!scaled.IsValid() || !framed.IsValid()) {
         SPDLOG_WARN("VideoCompositorNode: cannot scale the overlay");
         return;
     }
     const AVFrame* src = source.RawFrame();
     AVFrame* dst = scaled.RawFrame();
     sws_scale(sws_, src->data, src->linesize, 0, source.height(), dst->data, dst->linesize);
-    overlay_ = std::move(scaled);
-    overlay_place_ = place;
+    const pixel_ops::BgraImage image = ImageOf(framed);
+    pixel_ops::BlitBgra(scaled.PlaneData(0), scaled.PlaneLinesize(0), place.width, place.height, image,
+                        kOutlineThickness, kOutlineThickness, options_.mirror);
+    pixel_ops::OutlineRectBgra(image, 0, 0, image.width, image.height, kOutlineThickness, kOutlineColor);
+    overlay_ = std::move(framed);
+    overlay_x_ = place.x - kOutlineThickness;
+    overlay_y_ = place.y - kOutlineThickness;
 }
 
 void VideoCompositorNode::DrawOverlay(MediaFrame& canvas, double pts) {
     if (!overlay_.IsValid() || pts - overlay_pts_ > kOverlayTimeout) {
         return;
     }
-    const Placement& place = overlay_place_;
-    const pixel_ops::BgraImage image{canvas.PlaneData(0), canvas.width(), canvas.height(), canvas.PlaneLinesize(0)};
-    pixel_ops::BlitBgra(overlay_.PlaneData(0), overlay_.PlaneLinesize(0), overlay_.width(), overlay_.height(), image,
-                        place.x, place.y, options_.mirror);
-    pixel_ops::OutlineRectBgra(image, place.x - kOutlineThickness, place.y - kOutlineThickness,
-                               place.width + 2 * kOutlineThickness, place.height + 2 * kOutlineThickness,
-                               kOutlineThickness, kOutlineColor);
+    if (canvas.IsHardware()) {
+        graph_->GpuDevice()->WritePixels(overlay_, overlay_x_, overlay_y_, &canvas);
+        return;
+    }
+    pixel_ops::BlitBgra(overlay_.PlaneData(0), overlay_.PlaneLinesize(0), overlay_.width(), overlay_.height(),
+                        ImageOf(canvas), overlay_x_, overlay_y_, /*mirror=*/false);
 }
 
 }  // namespace mvp::graph

@@ -2,6 +2,7 @@
 #define MVP_GPU_D3D11_DEVICE_H_
 
 #include <memory>
+#include <string>
 
 #include "gpu/gpu_device.h"
 
@@ -11,6 +12,7 @@ namespace mvp::gpu {
 class D3D11GpuDevice final : public GpuDevice {
   public:
     static std::shared_ptr<GpuDevice> Wrap(void* native_device);
+    static std::shared_ptr<GpuDevice> CreateForDisplay(const std::string& display);
 
     ~D3D11GpuDevice() override;
 
@@ -22,9 +24,12 @@ class D3D11GpuDevice final : public GpuDevice {
     void UnlockContext() override;
     std::unique_ptr<VideoPass> CreateVideoPass(VideoKernel kernel) override;
     std::unique_ptr<FramePresenter> CreatePresenter() override;
+    std::unique_ptr<VideoConverter> CreateBgraConverter(int width, int height) override;
+    void WritePixels(const MediaFrame& image, int x, int y, MediaFrame* target) override;
 
   private:
     D3D11GpuDevice(AVBufferRef* device_ref, bool video_passes_supported);
+    static std::shared_ptr<D3D11GpuDevice> WrapDevice(void* native_device);
 
     AVBufferRef* device_ref_{nullptr};
     // Passes render into NV12 planes; not every GPU exposes planar targets.

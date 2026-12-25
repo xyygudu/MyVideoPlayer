@@ -1,10 +1,8 @@
-// Windows implementation of capture::ScreenSource: resolves the target area,
-// grabs it with DXGI desktop duplication or GDI, and draws the cursor.
+// Windows implementation of capture::ScreenSource in system memory: grabs the
+// target area with DXGI desktop duplication or GDI, and draws the cursor.
 #include "capture/screen_source.h"
 
 #include "capture/win/win_util.h"  // First: configures <windows.h>
-
-#include <timeapi.h>
 
 #include <cstring>
 #include <memory>
@@ -13,32 +11,13 @@
 
 #include <spdlog/spdlog.h>
 
+#include "capture/win/capture_target.h"
+#include "capture/win/cursor.h"
+#include "capture/win/gpu_screen_source.h"
 #include "capture/win/screen_grabbers.h"
 
 namespace mvp::capture {
 namespace {
-
-using win::DesktopCanvas;
-
-constexpr int kMinCaptureSize = 16;
-
-// Encoders want even sizes (4:2:0 chroma); drop the last odd row/column.
-DesktopRect EvenSized(DesktopRect rect) {
-    rect.width &= ~1;
-    rect.height &= ~1;
-    return rect;
-}
-
-bool Contains(const DesktopRect& outer, const DesktopRect& inner) {
-    return inner.x >= outer.x && inner.y >= outer.y &&
-           inner.x + inner.width <= outer.x + outer.width &&
-           inner.y + inner.height <= outer.y + outer.height;
-}
-
-std::string RectText(const DesktopRect& rect) {
-    return std::to_string(rect.width) + "x" + std::to_string(rect.height) + " at (" +
-           std::to_string(rect.x) + "," + std::to_string(rect.y) + ")";
-}
 
 class WinScreenSource : public ScreenSource {
   public:
@@ -47,36 +26,30 @@ class WinScreenSource : public ScreenSource {
 
     bool Open() override;
     void Close() override;
-    int Width() const override { return rect_.width; }
-    int Height() const override { return rect_.height; }
+    int Width() const override { return target_.Rect().width; }
+    int Height() const override { return target_.Rect().height; }
+    PixelFormat Format() const override { return PixelFormat::kRGB32; }
     std::string Description() const override;
-    bool Grab(uint8_t* dst, int stride) override;
+    bool Grab(MediaFrame* frame) override;
 
   private:
-    bool ResolveTarget();
     std::unique_ptr<win::ScreenGrabber> CreateGrabber();
-    /// False when nothing new can be grabbed (the window is minimized/closed).
-    bool FollowWindow();
+    void UpdateCanvas();
 
     const VideoCaptureOptions options_;
-    std::unique_ptr<win::ScopedDpiAwareness> dpi_;
-    bool timer_period_set_{false};
-    DesktopRect rect_;                    // Area grabbed next (size fixed at Open)
-    std::optional<MonitorInfo> monitor_;  // The monitor holding the whole area
+    std::optional<win::ScopedDpiAwareness> dpi_;
+    std::optional<win::ScopedTimerResolution> timer_;
+    win::CaptureTarget target_;
     std::unique_ptr<win::ScreenGrabber> grabber_;
-    DesktopCanvas canvas_;
-    win::CursorPainter cursor_;
-    bool window_lost_{false};
+    win::DesktopCanvas canvas_;
+    win::CursorReader cursor_;
+    MediaFramePool pool_;
 };
 
 bool WinScreenSource::Open() {
-    dpi_ = std::make_unique<win::ScopedDpiAwareness>();
-    // 1 ms timer resolution so frame ticks are not quantized to 15.6 ms.
-    timer_period_set_ = timeBeginPeriod(1) == TIMERR_NOERROR;
-    if (!ResolveTarget()) {
-        return false;
-    }
-    if (!canvas_.Create(rect_.width, rect_.height)) {
+    dpi_.emplace();
+    timer_.emplace();
+    if (!target_.Resolve(options_) || !canvas_.Create(Width(), Height())) {
         return false;
     }
     grabber_ = CreateGrabber();
@@ -86,87 +59,53 @@ bool WinScreenSource::Open() {
 void WinScreenSource::Close() {
     grabber_.reset();
     canvas_.Release();
-    if (timer_period_set_) {
-        timeEndPeriod(1);
-        timer_period_set_ = false;
-    }
+    timer_.reset();
     dpi_.reset();
-}
-
-bool WinScreenSource::ResolveTarget() {
-    const std::vector<MonitorInfo> monitors = win::EnumerateMonitors();
-    DesktopRect rect;
-    if (options_.mode == CaptureMode::kMonitor) {
-        for (const MonitorInfo& m : monitors) {
-            if (m.id == options_.monitor_id || (options_.monitor_id.empty() && m.primary)) {
-                rect = m.bounds;
-            }
-        }
-    } else if (options_.mode == CaptureMode::kRegion) {
-        rect = options_.region;
-    } else if (auto frame = win::WindowFrame(reinterpret_cast<HWND>(options_.window_id))) {
-        rect = *frame;
-    }
-    rect_ = EvenSized(rect);
-    if (rect_.width < kMinCaptureSize || rect_.height < kMinCaptureSize) {
-        SPDLOG_ERROR("ScreenSource: nothing to capture (target {})", RectText(rect));
-        return false;
-    }
-    for (const MonitorInfo& m : monitors) {
-        if (Contains(m.bounds, rect_)) monitor_ = m;
-    }
-    return true;
 }
 
 std::unique_ptr<win::ScreenGrabber> WinScreenSource::CreateGrabber() {
     // A followed window may cross monitors: only GDI can grab any area.
-    const bool dxgi_possible = options_.mode != CaptureMode::kWindow && monitor_.has_value();
-    if (options_.method != ScreenCaptureMethod::kGdi && dxgi_possible) {
-        if (auto dxgi = win::DxgiGrabber::Create(*monitor_, rect_.width, rect_.height)) {
+    if (options_.method != ScreenCaptureMethod::kGdi && target_.Monitor()) {
+        if (auto dxgi = win::DxgiGrabber::Create(*target_.Monitor(), Width(), Height())) {
             return dxgi;
         }
     }
     if (options_.method == ScreenCaptureMethod::kDesktopDuplication) {
-        SPDLOG_WARN("ScreenSource: desktop duplication unavailable for {}, using GDI", RectText(rect_));
+        SPDLOG_WARN("ScreenSource: desktop duplication unavailable for {}, using GDI", target_.Description());
     }
     return std::make_unique<win::GdiGrabber>();
 }
 
 std::string WinScreenSource::Description() const {
-    std::string text = (grabber_ ? grabber_->Name() : std::string("no grabber")) + ", " + RectText(rect_);
-    if (monitor_) text += " on " + monitor_->id;
-    return text;
+    return (grabber_ ? grabber_->Name() : std::string("no grabber")) + ", " + target_.Description();
 }
 
-bool WinScreenSource::FollowWindow() {
-    const auto frame = win::WindowFrame(reinterpret_cast<HWND>(options_.window_id));
-    if (!frame) {
-        if (!window_lost_) SPDLOG_INFO("ScreenSource: window minimized or closed, holding the last image");
-        window_lost_ = true;
-        return false;
+void WinScreenSource::UpdateCanvas() {
+    if (!grabber_->Grab(target_.Rect(), &canvas_)) {
+        SPDLOG_WARN("ScreenSource: {} stopped working, switching to GDI", grabber_->Name());
+        grabber_ = std::make_unique<win::GdiGrabber>();
+        grabber_->Grab(target_.Rect(), &canvas_);
     }
-    window_lost_ = false;
-    rect_.x = frame->x;
-    rect_.y = frame->y;
-    return true;
+    if (options_.capture_cursor) {
+        if (const auto cursor = cursor_.Read(target_.Rect(), options_.highlight_clicks)) {
+            win::PaintCursor(*cursor, &canvas_);
+        }
+    }
+    GdiFlush();
 }
 
-bool WinScreenSource::Grab(uint8_t* dst, int stride) {
-    const bool fresh = options_.mode != CaptureMode::kWindow || FollowWindow();
-    if (fresh) {
-        if (!grabber_->Grab(rect_, &canvas_)) {
-            SPDLOG_WARN("ScreenSource: {} stopped working, switching to GDI", grabber_->Name());
-            grabber_ = std::make_unique<win::GdiGrabber>();
-            grabber_->Grab(rect_, &canvas_);
-        }
-        if (options_.capture_cursor) {
-            cursor_.Paint(rect_, &canvas_, options_.highlight_clicks);
-        }
-        GdiFlush();
+bool WinScreenSource::Grab(MediaFrame* frame) {
+    if (target_.Follow()) {
+        UpdateCanvas();
     }
-    const size_t row_bytes = static_cast<size_t>(rect_.width) * 4;
-    for (int y = 0; y < rect_.height; ++y) {
-        std::memcpy(dst + static_cast<ptrdiff_t>(y) * stride,
+    *frame = pool_.Acquire(Width(), Height(), AV_PIX_FMT_BGRA);
+    if (!frame->IsValid()) {
+        SPDLOG_WARN("ScreenSource: out of frame memory");
+        return true;
+    }
+    const size_t row_bytes = static_cast<size_t>(Width()) * 4;
+    for (int y = 0; y < Height(); ++y) {
+        std::memcpy(frame->PlaneData(0) + static_cast<ptrdiff_t>(y) * frame->PlaneLinesize(0),
                     canvas_.bits() + static_cast<ptrdiff_t>(y) * canvas_.stride(), row_bytes);
     }
     return true;
@@ -174,7 +113,10 @@ bool WinScreenSource::Grab(uint8_t* dst, int stride) {
 
 }  // namespace
 
-std::unique_ptr<ScreenSource> CreateScreenSource(const VideoCaptureOptions& options) {
+std::unique_ptr<ScreenSource> CreateScreenSource(const VideoCaptureOptions& options, gpu::GpuDevice* device) {
+    if (device && options.method != ScreenCaptureMethod::kGdi) {
+        return win::CreateGpuScreenSource(options, device);
+    }
     return std::make_unique<WinScreenSource>(options);
 }
 

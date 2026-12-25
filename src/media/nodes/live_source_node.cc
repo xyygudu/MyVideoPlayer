@@ -184,6 +184,8 @@ void LiveSourceNode::SleepFor(double seconds) {
                  [this] { return eos_requested_ || stop_requested_; });
 }
 
+gpu::GpuDevice* LiveSourceNode::GpuDevice() const { return graph_ ? graph_->GpuDevice() : nullptr; }
+
 void LiveSourceNode::PostError(const std::string& detail) {
     SPDLOG_ERROR("{}: {}", Name(), detail);
     if (graph_) {

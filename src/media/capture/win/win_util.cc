@@ -1,6 +1,7 @@
 #include "capture/win/win_util.h"
 
 #include <dwmapi.h>
+#include <timeapi.h>
 
 #include <cstdio>
 
@@ -36,6 +37,12 @@ std::string HresultString(HRESULT hr) {
     char text[16];
     std::snprintf(text, sizeof(text), "0x%08lX", static_cast<unsigned long>(hr));
     return text;
+}
+
+ScopedTimerResolution::ScopedTimerResolution() : active_(timeBeginPeriod(1) == TIMERR_NOERROR) {}
+
+ScopedTimerResolution::~ScopedTimerResolution() {
+    if (active_) timeEndPeriod(1);
 }
 
 DesktopRect ToDesktopRect(const RECT& rect) {

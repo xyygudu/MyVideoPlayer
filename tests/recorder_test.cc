@@ -10,6 +10,7 @@
 #include <future>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -59,11 +60,13 @@ StreamSummary Summarize(const std::string& path, AVMediaType type) {
     return summary;
 }
 
-// Mean Y, Cb, Cr of the last frame of an 8-bit 4:2:0 recording.
-std::array<double, 3> LastFrameYuv(const std::string& path) {
-    std::array<double, 3> mean{-1, -1, -1};
+using Yuv = std::array<double, 3>;
+
+// Mean Y, Cb, Cr of every frame of an 8-bit 4:2:0 recording.
+std::vector<Yuv> FramesYuv(const std::string& path) {
+    std::vector<Yuv> frames;
     AVFormatContext* ctx = nullptr;
-    if (avformat_open_input(&ctx, path.c_str(), nullptr, nullptr) < 0) return mean;
+    if (avformat_open_input(&ctx, path.c_str(), nullptr, nullptr) < 0) return frames;
     avformat_find_stream_info(ctx, nullptr);
     const AVCodec* codec = nullptr;
     const int index = av_find_best_stream(ctx, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
@@ -81,6 +84,7 @@ std::array<double, 3> LastFrameYuv(const std::string& path) {
         avcodec_send_packet(decoder, more ? pkt : nullptr);
         av_packet_unref(pkt);
         while (avcodec_receive_frame(decoder, frame) >= 0) {
+            Yuv& mean = frames.emplace_back();
             for (int plane = 0; plane < 3; ++plane) {
                 const int w = plane ? frame->width / 2 : frame->width;
                 const int h = plane ? frame->height / 2 : frame->height;
@@ -96,7 +100,7 @@ std::array<double, 3> LastFrameYuv(const std::string& path) {
     av_packet_free(&pkt);
     avcodec_free_context(&decoder);
     avformat_close_input(&ctx);
-    return mean;
+    return frames;
 }
 
 // The names of an MP4's top-level boxes, each followed by a space.
@@ -114,7 +118,7 @@ std::string TopLevelBoxes(const std::string& path) {
 }
 
 // Limited-range BT.709, the way the recorder encodes and tags the screen.
-std::array<double, 3> ExpectedYuv(uint32_t rgb) {
+Yuv ExpectedYuv(uint32_t rgb) {
     const double r = (rgb >> 16 & 0xFF) / 255.0;
     const double g = (rgb >> 8 & 0xFF) / 255.0;
     const double b = (rgb & 0xFF) / 255.0;
@@ -227,28 +231,79 @@ TEST(RecorderTest, RecordsARegionWithDesktopDuplication) {
     ExpectTwoSecondsOfVideo(options.output_path);
 }
 
+// One way pictures travel from the screen to the encoder.
+struct PicturePath {
+    const char* name;
+    ScreenCaptureMethod method;
+    bool gpu;
+    const char* encoder;
+};
+
 // Whatever the display mode: 8-bit desktop duplication of an HDR desktop, for
 // one, turns mid-tones into white.
-class RecordedColorTest : public ::testing::TestWithParam<ScreenCaptureMethod> {};
+class RecordedColorTest : public ::testing::TestWithParam<PicturePath> {};
 
 TEST_P(RecordedColorTest, MatchesTheScreen) {
+    const std::vector<std::string> encoders = CaptureDevices::VideoEncoders();
+    if (std::find(encoders.begin(), encoders.end(), GetParam().encoder) == encoders.end()) {
+        GTEST_SKIP() << "no " << GetParam().encoder;
+    }
     for (const uint32_t rgb : {0x00C000u, 0xD0D0D0u, 0x4060A0u}) {
         const test::SolidColorWindow window(0, 0, 640, 360, rgb);
         RecordOptions options = RegionRecording(test::ScratchPath("record_color.mp4"));
-        options.video.method = GetParam();
+        options.video.method = GetParam().method;
+        options.gpu_processing = GetParam().gpu;
         options.video.capture_cursor = false;
+        options.video_encoder.codec_name = GetParam().encoder;
         options.video_encoder.crf = 12;
-        ASSERT_EQ(RecordFor(options, 500ms), RecordResult::kSucceeded);
-        const std::array<double, 3> recorded = LastFrameYuv(options.output_path);
-        const std::array<double, 3> expected = ExpectedYuv(rgb);
-        for (size_t c = 0; c < 3; ++c) {
-            EXPECT_NEAR(recorded[c], expected[c], 2.0) << std::hex << "color " << rgb << " component " << c;
+        Recorder recorder;
+        ASSERT_EQ(Record(recorder, options, [] { std::this_thread::sleep_for(500ms); }), RecordResult::kSucceeded);
+        if (GetParam().gpu && !recorder.Sources().gpu_processing) {
+            GTEST_SKIP() << "no GPU can process the pictures here";
+        }
+        EXPECT_EQ(recorder.Sources().gpu_processing, GetParam().gpu);
+        const std::vector<Yuv> frames = FramesYuv(options.output_path);
+        const Yuv expected = ExpectedYuv(rgb);
+        ASSERT_GT(frames.size(), 5u);
+        // The first one too: desktop duplication starts out with a black image.
+        for (size_t i = 0; i < frames.size(); ++i) {
+            for (size_t c = 0; c < 3; ++c) {
+                ASSERT_NEAR(frames[i][c], expected[c], 2.0) << "frame " << i << " component " << c << " of " << rgb;
+            }
         }
     }
 }
 
-INSTANTIATE_TEST_SUITE_P(Methods, RecordedColorTest,
-                         ::testing::Values(ScreenCaptureMethod::kAuto, ScreenCaptureMethod::kGdi));
+INSTANTIATE_TEST_SUITE_P(
+    Paths, RecordedColorTest,
+    ::testing::Values(PicturePath{"GpuX264", ScreenCaptureMethod::kAuto, true, "libx264"},
+                      PicturePath{"GpuNvenc", ScreenCaptureMethod::kAuto, true, "h264_nvenc"},
+                      PicturePath{"MemoryX264", ScreenCaptureMethod::kAuto, false, "libx264"},
+                      PicturePath{"MemoryNvenc", ScreenCaptureMethod::kAuto, false, "h264_nvenc"},
+                      PicturePath{"GdiX264", ScreenCaptureMethod::kGdi, false, "libx264"}),
+    [](const auto& info) { return std::string(info.param.name); });
+
+// Window mode follows the window: whatever it moves over stays out of the picture.
+TEST(RecorderTest, FollowsAMovingWindow) {
+    test::SolidColorWindow window(0, 0, 320, 240, 0x4060A0);
+    RecordOptions options = RegionRecording(test::ScratchPath("record_window.mp4"));
+    options.video.mode = CaptureMode::kWindow;
+    options.video.window_id = window.id();
+    options.video.capture_cursor = false;
+    options.video_encoder.crf = 12;
+    Recorder recorder;
+    ASSERT_EQ(Record(recorder, options, [&] {
+                  std::this_thread::sleep_for(400ms);
+                  window.MoveTo(500, 300);
+                  std::this_thread::sleep_for(600ms);
+              }),
+              RecordResult::kSucceeded);
+    const std::vector<Yuv> frames = FramesYuv(options.output_path);
+    ASSERT_GT(frames.size(), 15u);
+    for (const Yuv& frame : {frames.front(), frames.back()}) {
+        for (size_t c = 0; c < 3; ++c) EXPECT_NEAR(frame[c], ExpectedYuv(0x4060A0)[c], 2.0);
+    }
+}
 
 // A copy taken while recording is what a crash would leave behind.
 TEST(RecorderTest, AnMp4CutOffByACrashStillPlays) {

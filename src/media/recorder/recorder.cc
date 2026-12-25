@@ -12,8 +12,10 @@
 
 #include <spdlog/spdlog.h>
 
+#include "gpu/gpu_device.h"
 #include "graph/media_graph.h"
 #include "graph/message_bus.h"
+#include "mvp/capture_devices.h"
 #include "nodes/audio_capture_node.h"
 #include "nodes/audio_mixer_node.h"
 #include "nodes/camera_capture_node.h"
@@ -76,6 +78,34 @@ bool HasFreeSpace(const std::string& output_path, int64_t min_free_bytes) {
     return error || static_cast<int64_t>(space.available) >= min_free_bytes;
 }
 
+// The monitor showing the middle of what is recorded, else the primary one.
+std::string DisplayOf(const VideoCaptureOptions& video) {
+    if (video.mode == CaptureMode::kMonitor && !video.monitor_id.empty()) {
+        return video.monitor_id;
+    }
+    DesktopRect area = video.region;
+    if (video.mode == CaptureMode::kWindow) {
+        area = CaptureDevices::WindowBounds(video.window_id).value_or(DesktopRect{});
+    }
+    const int x = area.x + area.width / 2;
+    const int y = area.y + area.height / 2;
+    std::string display;
+    for (const MonitorInfo& monitor : CaptureDevices::Monitors()) {
+        const DesktopRect& b = monitor.bounds;
+        const bool inside = !area.IsEmpty() && x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height;
+        if (inside) return monitor.id;
+        if (monitor.primary) display = monitor.id;
+    }
+    return display;
+}
+
+std::shared_ptr<gpu::GpuDevice> CreateGpuDevice(const RecordOptions& options) {
+    if (!options.gpu_processing || options.video.method == ScreenCaptureMethod::kGdi) {
+        return nullptr;
+    }
+    return gpu::GpuDevice::CreateForDisplay(DisplayOf(options.video));
+}
+
 }  // namespace
 
 /// Threading: the owner thread runs Start/Pause/Resume/Stop and destruction;
@@ -115,10 +145,11 @@ class Recorder::Impl {
         return static_cast<T*>(graph_->AddNode(std::make_unique<T>(std::forward<Args>(args)...)));
     }
 
-    /// Builds and opens the graph; optional sources that fail are dropped.
+    /// Builds and prepares the graph. Optional sources that fail are dropped;
+    /// when the GPU path fails, the graph works in system memory instead.
     bool OpenGraph(RecordOptions options);
     bool DropFailedOptionalSource(RecordOptions* options) const;
-    void BuildGraph(const RecordOptions& options);
+    void BuildGraph(const RecordOptions& options, std::shared_ptr<gpu::GpuDevice> device);
     graph::OutputPort* AddVideoSource(const RecordOptions& options);
     graph::OutputPort* AddAudioMix(const RecordOptions& options);
     graph::AudioCaptureNode* AddAudioSource(AudioDeviceKind kind, const AudioCaptureOptions& options,
@@ -199,21 +230,27 @@ bool Recorder::Impl::Start(const RecordOptions& options) {
 }
 
 bool Recorder::Impl::OpenGraph(RecordOptions options) {
+    std::shared_ptr<gpu::GpuDevice> device = CreateGpuDevice(options);
     for (;;) {
-        BuildGraph(options);
-        if (graph_->Open()) {
+        BuildGraph(options, device);
+        const bool opened = graph_->Open();
+        if (opened && graph_->Negotiate() && graph_->Prepare()) {
             break;
         }
-        if (!DropFailedOptionalSource(&options)) {
+        if (opened) {
+            graph_->Stop();  // Joins the device threads the sources opened
+        } else if (DropFailedOptionalSource(&options)) {
+            continue;
+        }
+        if (!device) {
             return false;
         }
-    }
-    if (!graph_->Negotiate() || !graph_->Prepare()) {
-        graph_->Stop();  // Joins the device threads the sources opened
-        return false;
+        SPDLOG_WARN("Recorder: cannot record on the GPU, trying in system memory");
+        device.reset();
     }
     options_ = std::move(options);
-    sources_ = {nodes_.system_audio != nullptr, nodes_.microphone != nullptr, nodes_.camera != nullptr};
+    sources_ = {nodes_.system_audio != nullptr, nodes_.microphone != nullptr, nodes_.camera != nullptr,
+                device != nullptr};
     return true;
 }
 
@@ -234,8 +271,9 @@ bool Recorder::Impl::DropFailedOptionalSource(RecordOptions* options) const {
     return true;
 }
 
-void Recorder::Impl::BuildGraph(const RecordOptions& options) {
+void Recorder::Impl::BuildGraph(const RecordOptions& options, std::shared_ptr<gpu::GpuDevice> device) {
     graph_ = std::make_unique<graph::MediaGraph>();
+    graph_->SetGpuDevice(std::move(device));
     nodes_ = {};
     const bool has_audio = options.system_audio.enabled || options.microphone.enabled;
     nodes_.mux = Add<graph::MuxNode>(options.output_path, true, has_audio, graph::MuxOptions{true});

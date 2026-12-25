@@ -15,6 +15,8 @@ extern "C" {
 
 #include "audio/audio_resampler.h"
 #include "base/ffmpeg_utils.h"
+#include "gpu/gpu_device.h"
+#include "gpu/pixel_format_map.h"
 #include "graph/media_graph.h"
 
 namespace mvp::graph {
@@ -34,6 +36,14 @@ const T* SupportedConfigs(const AVCodec* codec, AVCodecConfig config) {
 AVPixelFormat ChoosePixelFormat(const AVCodec* codec) {
     const auto* fmts = SupportedConfigs<AVPixelFormat>(codec, AV_CODEC_CONFIG_PIX_FORMAT);
     return (fmts && fmts[0] != AV_PIX_FMT_NONE) ? fmts[0] : AV_PIX_FMT_YUV420P;
+}
+
+bool TakesPixelFormat(const AVCodec* codec, AVPixelFormat wanted) {
+    const auto* fmts = SupportedConfigs<AVPixelFormat>(codec, AV_CODEC_CONFIG_PIX_FORMAT);
+    for (const AVPixelFormat* f = fmts; f && *f != AV_PIX_FMT_NONE; ++f) {
+        if (*f == wanted) return true;
+    }
+    return false;
 }
 
 bool IsRgbPixelFormat(int av_pix_fmt) {
@@ -225,6 +235,34 @@ bool EncoderNode::Prepare() {
 }
 
 bool EncoderNode::OpenCodec() {
+    if (media_type_ == MediaType::kAudio) {
+        if (!OpenContext(AV_PIX_FMT_NONE)) {
+            return false;
+        }
+        resampler_ = std::make_unique<AudioResampler>(
+            codec_ctx_->sample_fmt, codec_ctx_->sample_rate, codec_ctx_->ch_layout);
+        return true;
+    }
+    const VideoFormat& fmt = input_port_->Format().AsVideo();
+    return fmt.hw_sw_format == PixelFormat::kRGB32 ? OpenForGpuFrames(fmt) : OpenContext(ChoosePixelFormat(codec_));
+}
+
+bool EncoderNode::OpenForGpuFrames(const VideoFormat& fmt) {
+    gpu::GpuDevice* device = graph_ ? graph_->GpuDevice() : nullptr;
+    gpu_converter_ = device ? device->CreateBgraConverter(fmt.width, fmt.height) : nullptr;
+    if (!gpu_converter_) {
+        SPDLOG_ERROR("{}: the GPU cannot convert its frames for encoding", name_);
+        return false;
+    }
+    // Opening fails when the encoder belongs to another GPU than the screen.
+    const AVPixelFormat domain = gpu::ToAvPixelFormat(device->Domain());
+    encodes_gpu_frames_ = TakesPixelFormat(codec_, domain) && OpenContext(domain);
+    SPDLOG_INFO("{}: {}", name_, encodes_gpu_frames_ ? "encoding frames in GPU memory" : "reading frames back as NV12");
+    return encodes_gpu_frames_ ||
+           OpenContext(TakesPixelFormat(codec_, AV_PIX_FMT_NV12) ? AV_PIX_FMT_NV12 : ChoosePixelFormat(codec_));
+}
+
+bool EncoderNode::OpenContext(AVPixelFormat pix_fmt) {
     codec_ctx_ = avcodec_alloc_context3(codec_);
     if (!codec_ctx_) {
         SPDLOG_ERROR("EncoderNode: failed to allocate codec context");
@@ -233,7 +271,7 @@ bool EncoderNode::OpenCodec() {
 
     const MediaFormat& fmt = input_port_->Format();
     if (media_type_ == MediaType::kVideo) {
-        ConfigureVideoContext(fmt.AsVideo());
+        ConfigureVideoContext(fmt.AsVideo(), pix_fmt);
     } else {
         ConfigureAudioContext(fmt.AsAudio());
     }
@@ -252,18 +290,19 @@ bool EncoderNode::OpenCodec() {
         avcodec_free_context(&codec_ctx_);
         return false;
     }
-    if (media_type_ == MediaType::kAudio) {
-        resampler_ = std::make_unique<AudioResampler>(
-            codec_ctx_->sample_fmt, codec_ctx_->sample_rate, codec_ctx_->ch_layout);
-    }
     return true;
 }
 
-void EncoderNode::ConfigureVideoContext(const VideoFormat& fmt) {
+void EncoderNode::ConfigureVideoContext(const VideoFormat& fmt, AVPixelFormat pix_fmt) {
     codec_ctx_->width = fmt.width;
     codec_ctx_->height = fmt.height;
-    codec_ctx_->pix_fmt = ChoosePixelFormat(codec_);
-    rgb_to_yuv_ = fmt.pixel_format == PixelFormat::kRGB32 && !IsRgbPixelFormat(codec_ctx_->pix_fmt);
+    codec_ctx_->pix_fmt = pix_fmt;
+    if (gpu::FromAvPixelFormat(pix_fmt) == fmt.pixel_format && gpu_converter_) {
+        codec_ctx_->sw_pix_fmt = AV_PIX_FMT_NV12;
+        codec_ctx_->hw_frames_ctx = av_buffer_ref(gpu_converter_->OutputFrames());
+    }
+    const bool from_rgb = fmt.pixel_format == PixelFormat::kRGB32 || fmt.hw_sw_format == PixelFormat::kRGB32;
+    rgb_to_yuv_ = from_rgb && !IsRgbPixelFormat(pix_fmt);
     if (rgb_to_yuv_) {
         TagAsBt709(codec_ctx_);
     }
@@ -383,6 +422,13 @@ void EncoderNode::CloseCodec() {
     if (codec_ctx_) {
         avcodec_free_context(&codec_ctx_);
     }
+    gpu_converter_.reset();
+    encodes_gpu_frames_ = false;
+}
+
+MediaFrame EncoderNode::ConvertGpuFrame(const MediaFrame& src) {
+    MediaFrame nv12 = gpu_converter_->Convert(src);
+    return encodes_gpu_frames_ || !nv12.IsValid() ? std::move(nv12) : TransferToSoftware(nv12);
 }
 
 MediaFrame EncoderNode::ConvertVideoFrame(const MediaFrame& src) {
@@ -574,6 +620,13 @@ void EncoderNode::EncodeVideoFrame(MediaFrame& mf, int64_t pts_ticks) {
         return;
     }
     last_video_pts_ = pts_ticks;
+    if (gpu_converter_ && mf.IsHardware()) {
+        mf = ConvertGpuFrame(mf);
+        if (!mf.IsValid()) {
+            Fail("the GPU could not convert a frame");
+            return;
+        }
+    }
     const bool needs_convert = mf.format() != static_cast<int>(codec_ctx_->pix_fmt) ||
                                mf.width() != codec_ctx_->width ||
                                mf.height() != codec_ctx_->height;
@@ -616,6 +669,10 @@ bool EncoderNode::DrainPackets() {
         if (ret < 0) {
             Fail("avcodec_receive_packet failed: " + AvErrorString(ret));
             return false;
+        }
+
+        if (media_type_ == MediaType::kVideo) {
+            pkt->duration = 1;  // The nominal frame interval, which is the time base
         }
 
         Timestamp ts;

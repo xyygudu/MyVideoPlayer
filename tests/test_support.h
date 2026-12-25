@@ -63,6 +63,10 @@ class SolidColorWindow {
     SolidColorWindow(const SolidColorWindow&) = delete;
     SolidColorWindow& operator=(const SolidColorWindow&) = delete;
 
+    /// WindowInfo::id of this window.
+    uint64_t id() const { return reinterpret_cast<uint64_t>(hwnd_); }
+    void MoveTo(int x, int y);
+
   private:
     void* hwnd_{nullptr};
     void* brush_{nullptr};

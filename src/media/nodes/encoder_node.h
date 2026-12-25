@@ -15,6 +15,7 @@
 #include "mvp/transcode_options.h"
 
 extern "C" {
+#include <libavutil/pixfmt.h>
 #include <libavutil/rational.h>
 }
 
@@ -26,6 +27,10 @@ struct SwsContext;
 namespace mvp {
 class AudioResampler;
 }  // namespace mvp
+
+namespace mvp::gpu {
+class VideoConverter;
+}  // namespace mvp::gpu
 
 namespace mvp::graph {
 
@@ -42,6 +47,9 @@ class MediaGraph;
 /// - Prepare: avcodec_open2, then republish format with real codec params.
 /// - Conversion: video is scaled/converted to the encoder's size and pixel
 ///   format, audio resampled to its format; both adapt to mid-stream changes.
+/// - BGRA frames in GPU memory (screen capture) are converted there. An
+///   encoder on the same GPU takes them directly; for any other, the NV12
+///   result is read back, which is less than half the size of the source.
 /// - EOF: flush resampler + FIFO, null frame -> drain -> push EOS.
 /// - Errors: an encoder failure is posted to the graph bus as kError and
 ///   stops the node, so a broken output is never reported as complete.
@@ -84,7 +92,10 @@ class EncoderNode : public INode {
     // Prepare helpers
     bool FindEncoder();
     bool OpenCodec();
-    void ConfigureVideoContext(const VideoFormat& fmt);
+    bool OpenForGpuFrames(const VideoFormat& fmt);
+    /// Opens the encoder; `pix_fmt` is what it is fed (ignored for audio).
+    bool OpenContext(AVPixelFormat pix_fmt);
+    void ConfigureVideoContext(const VideoFormat& fmt, AVPixelFormat pix_fmt);
     void ConfigureAudioContext(const AudioFormat& fmt);
     void ApplyRateControl(struct AVDictionary** opts);
     void ApplyConstantQuality(struct AVDictionary** opts);
@@ -95,6 +106,8 @@ class EncoderNode : public INode {
     void EncodeVideoFrame(MediaFrame& mf, int64_t pts_ticks);
     void HandleEos();
     MediaFrame ConvertVideoFrame(const MediaFrame& src);
+    /// A BGRA frame in GPU memory as the encoder takes it; invalid on failure.
+    MediaFrame ConvertGpuFrame(const MediaFrame& src);
     /// False when encoding must stop (see DrainPackets).
     bool SendFrameAndDrain(AVFrame* frame);
 
@@ -126,6 +139,8 @@ class EncoderNode : public INode {
         int format{-1};
     } sws_source_;
     bool rgb_to_yuv_{false};  // RGB input, YUV encoder: converted and tagged as BT.709
+    std::unique_ptr<gpu::VideoConverter> gpu_converter_;  // Input is BGRA in GPU memory
+    bool encodes_gpu_frames_{false};                      // Without reading them back
     std::unique_ptr<AudioResampler> resampler_;  // audio, created with the codec
     AVFramePtr resampled_;                       // resampler output, reused
     AVAudioFifo* audio_fifo_{nullptr};  // audio frame-size buffer, lazy

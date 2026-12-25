@@ -2,6 +2,7 @@
 
 > 记录时间：2026-10-25
 > 对标参考：OBS Studio（libobs audio/video 管线、win-capture、win-wasapi、obs-nvenc）、GStreamer（audiobasesrc、d3d11screencapturesrc、wasapi2src）、FFmpeg（ddagrab、movenc）
+> 更新：2026-12-25，移除已由 `harden-recording-reliability`、`gpu-recording-pipeline` 解决的三项，新增两项
 > 背景：change `add-screen-recorder` 实现了 DXGI/GDI 屏幕采集、WASAPI 环回与麦克风、Media Foundation 摄像头、按时间戳混音与画中画合成
 
 ---
@@ -46,40 +47,7 @@ Windows 10 1903+ 用 `Windows.Graphics.Capture`（`GraphicsCaptureItem` 由 `IGr
 
 ---
 
-## 3. BGRA→YUV 在 CPU 上转换
-
-### 问题
-
-屏幕帧以 BGRA 进入 EncoderNode，由 swscale 在 CPU 上转为 YUV420P 再交给编码器；DXGI 路径还要先把桌面纹理拷到 staging 再读回内存。即使用 NVENC，也付出了读回 + 转换的 CPU 成本。
-
-### 影响场景
-
-- **4K60 录制**：单核转换接近 16ms/帧，开始丢帧
-- **游戏录制**：CPU 被占用，影响前台程序
-
-### 改进建议（参考 OBS 的纹理编码（obs-nvenc 直接接收 D3D11 纹理）、FFmpeg `ddagrab` → `hwupload`/`scale_d3d11`）
-
-DXGI 复制得到的纹理在 GPU 上用 D3D11 视频处理器（`ID3D11VideoProcessor`，BGRA→NV12，同时做缩放）转换，输出硬件帧（`PixelFormat::kD3D11`），编码器以 `hw_frames_ctx` 打开 NVENC/QSV/AMF 直接编码；软件编码器才在节点边界下载。项目已有图级 `GpuDevice` 与硬件帧域，可复用。
-
----
-
-## 4. 不跟随系统默认音频设备的切换
-
-### 问题
-
-设备 id 为空时只在打开时取一次默认设备。录制中用户在系统里把默认输出从扬声器切到耳机，环回仍然录原来的设备（此时它已经没有声音）；只有设备失效（拔出）才会触发重连并重新取默认设备。
-
-### 影响场景
-
-- **录制中插上蓝牙耳机**：Windows 切换默认设备，录像里之后的系统声音全部消失
-
-### 改进建议（参考 OBS win-wasapi 对 "Default" 设备注册 `IMMNotificationClient`）
-
-`WasapiSource` 在默认设备模式下注册 `IMMNotificationClient::OnDefaultDeviceChanged`，回调里只置标志，设备线程下一次 `Read()` 返回"需要重开"，`AudioCaptureNode` 复用已有的重连路径。
-
----
-
-## 5. 摄像头预览在 GUI 线程同步打开设备
+## 3. 摄像头预览在 GUI 线程同步打开设备
 
 ### 问题
 
@@ -96,16 +64,24 @@ DXGI 复制得到的纹理在 GPU 上用 D3D11 视频处理器（`ID3D11VideoPro
 
 ---
 
-## 6. MP4 录像在进程崩溃时不可播放
+## 4. HDR 桌面只能录成 SDR
 
 ### 问题
 
-MP4 的 moov 在写尾时才写入，录制中程序崩溃或断电会留下无法播放的文件。目前只在界面上提示 MKV 可以保留已录内容。
+HDR 屏的桌面以 SDR 白点归一化后录成 8 位 SDR。普通桌面内容颜色准确，但超过白点的 HDR 高光（HDR 视频、游戏）被截断为纯白。
 
-### 影响场景
+### 改进建议（参考 OBS 的 HDR 录制）
 
-- **长时间录制中崩溃/断电**：整段 MP4 丢失
+输出 P010 + BT.2020/PQ，编码器换用 `hevc_nvenc` Main10 或 AV1，并写入 mastering display 元数据；`VideoConverter` 增加一种目标格式即可，采集端已经是 FP16。
 
-### 改进建议（参考 OBS "录制为 MKV，结束后自动重封装为 MP4"、FFmpeg movenc `movflags=frag_keyframe+empty_moov`）
+---
 
-方案 A：MuxNode 支持容器选项，录屏的 MP4 使用分段 MP4（每个关键帧一个 fragment），崩溃时最多丢最后一个 GOP。方案 B：始终录 MKV，完成后在后台用 remux 图（Demux→Mux，不解码）转成 MP4。
+## 5. Intel 编码器仍需读回
+
+### 问题
+
+QSV 不接受 D3D11 帧，`EncoderNode` 会把 NV12 读回内存再编码。
+
+### 改进建议（参考 FFmpeg 的 QSV 设备派生、OBS obs-qsv11）
+
+用 `av_hwdevice_ctx_create_derived` 从 D3D11 设备派生 QSV 设备，并映射 NV12 帧池。需要有 Intel 核显的机器验证。

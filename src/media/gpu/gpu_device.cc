@@ -18,4 +18,13 @@ std::shared_ptr<GpuDevice> GpuDevice::WrapExternal(void* native_device) {
 #endif
 }
 
+std::shared_ptr<GpuDevice> GpuDevice::CreateForDisplay(const std::string& display) {
+#if defined(_WIN32)
+    return D3D11GpuDevice::CreateForDisplay(display);
+#else
+    (void)display;
+    return nullptr;
+#endif
+}
+
 }  // namespace mvp::gpu

@@ -2,6 +2,8 @@
 
 #include <spdlog/spdlog.h>
 
+#include "gpu/d3d11_render.h"
+
 // Bytecode generated from gpu/shaders/*.hlsl by fxc at build time.
 #include "gpu/shaders/kAffineRemapChromaPs.h"
 #include "gpu/shaders/kAffineRemapLumaPs.h"
@@ -240,24 +242,9 @@ bool D3D11VideoPass::EnsureOutputPool(const AVFrame* src, int sw_format,
                                D3D11_FORMAT_SUPPORT_RENDER_TARGET)) {
         return false;  // e.g. no P010 render targets: the node falls back to CPU
     }
-    AVBufferRefPtr frames_ref(av_hwframe_ctx_alloc(device_ref_.get()));
-    if (!frames_ref) {
-        return false;
-    }
-    auto* frames = reinterpret_cast<AVHWFramesContext*>(frames_ref->data);
-    frames->format = AV_PIX_FMT_D3D11;
-    frames->sw_format = static_cast<AVPixelFormat>(sw_format);
-    frames->width = width;
-    frames->height = height;
-    frames->initial_pool_size = 0;  // Individual textures, recycled by reference count
-    static_cast<AVD3D11VAFramesContext*>(frames->hwctx)->BindFlags =
-        D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    if (av_hwframe_ctx_init(frames_ref.get()) < 0) {
-        SPDLOG_ERROR("VideoPass(D3D11): output pool {}x{} init failed", width, height);
-        return false;
-    }
-    output_frames_ = std::move(frames_ref);
-    return true;
+    output_frames_ =
+        d3d11::CreateRenderFramePool(device_ref_.get(), static_cast<AVPixelFormat>(sw_format), width, height);
+    return output_frames_ != nullptr;
 }
 
 bool D3D11VideoPass::CreateSourceViews(const AVFrame* src, const d3d11::PlaneFormats& fmt,

@@ -4,7 +4,9 @@
 Defines how live media streams are combined inside the graph: the
 timestamp-aligned audio mixer (AudioMixTimeline, AudioMixerNode) and the
 picture-in-picture video compositor (VideoCompositorNode).
+
 ## Requirements
+
 ### Requirement: AudioMixTimeline 按时间戳摆放音频
 系统 SHALL 提供纯数据结构 `AudioMixTimeline(inputs, channels, tolerance)`，位置以绝对样本序号表示。`Write(input, planes, count, start)` SHALL：若 `start` 与该输入上次写入的结束位置相差不超过 `tolerance`，则紧接上次结束位置写入；否则大于结束位置时留出空洞（读出为静音），小于时丢弃重叠部分；早于 `ReadPosition()` 的样本 SHALL 丢弃。`BufferedEnd(input)` SHALL 返回该输入写入的结束位置（无数据时等于读位置）。
 
@@ -46,7 +48,7 @@ picture-in-picture video compositor (VideoCompositorNode).
 - **THEN** 输出的 AAC 音轨约 2 秒
 
 ### Requirement: VideoCompositorNode 画中画合成
-`VideoCompositorNode(CameraOverlayOptions)`（Transform、Active，两个 `kRGB32` 视频输入）SHALL 以主输入（输入 0）的帧决定输出节奏：每个主帧到达时，用 `TryPull` 取走叠加输入（输入 1）上排队的全部帧并只保留最新一帧，缩放到主画面宽度 × `width_ratio`（取偶、保持宽高比），按 `corner` 放在距边 max(8, 宽/50) 像素处，`mirror` 时水平镜像，外加 2 像素白色描边，然后输出主帧（时间戳、标志、世代不变）。叠加帧比主帧早 1 秒以上时 SHALL 不绘制。主输入 EOS 时 SHALL 转发 EOS 并结束。
+`VideoCompositorNode(CameraOverlayOptions)`（Transform、Active，两个 BGRA 视频输入，主输入可以是图 GPU 设备上的硬件帧）SHALL 以主输入（输入 0）的帧决定输出节奏：每个主帧到达时，用 `TryPull` 取走叠加输入（输入 1）上排队的全部帧并只保留最新一帧，缩放到主画面宽度 × `width_ratio`（取偶、保持宽高比），按 `corner` 放在距边 max(8, 宽/50) 像素处，`mirror` 时水平镜像，外加 2 像素白色描边，然后输出主帧（时间戳、标志、世代不变）。叠加帧比主帧早 1 秒以上时 SHALL 不绘制。主输入 EOS 时 SHALL 转发 EOS 并结束。
 
 #### Scenario: 摄像头在右下角
 - **WHEN** 1280x720 屏幕叠加 640x480 摄像头，`width_ratio` 0.25、右下角
@@ -56,3 +58,6 @@ picture-in-picture video compositor (VideoCompositorNode).
 - **WHEN** 摄像头停止送帧超过 1 秒
 - **THEN** 画面中的摄像头窗口消失，屏幕画面照常输出
 
+#### Scenario: 屏幕画面在显存中
+- **WHEN** 主输入为硬件帧
+- **THEN** 输出仍为硬件帧，画面与内存中合成的逐像素相同

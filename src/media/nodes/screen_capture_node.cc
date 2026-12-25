@@ -3,9 +3,6 @@
 #include <algorithm>
 #include <cmath>
 
-extern "C" {
-#include <libavutil/pixfmt.h>
-}
 #include <spdlog/spdlog.h>
 
 #include "capture/screen_source.h"
@@ -27,14 +24,17 @@ ScreenCaptureNode::ScreenCaptureNode(VideoCaptureOptions options)
 ScreenCaptureNode::~ScreenCaptureNode() { Stop(); }
 
 bool ScreenCaptureNode::OpenDevice(MediaFormat* format) {
-    source_ = capture::CreateScreenSource(options_);
+    source_ = capture::CreateScreenSource(options_, GpuDevice());
     if (!source_->Open()) {
         SPDLOG_ERROR("ScreenCaptureNode: cannot capture the requested area");
         return false;
     }
     SPDLOG_INFO("ScreenCaptureNode: {} at {} fps", source_->Description(), std::lround(1.0 / interval_));
     const int fps = static_cast<int>(std::lround(1.0 / interval_));
-    *format = MediaFormat::Video(source_->Width(), source_->Height(), PixelFormat::kRGB32, Rational{fps, 1});
+    // BGRA in memory is what PixelFormat::kRGB32 names on little-endian.
+    const bool hardware = source_->Format() != PixelFormat::kRGB32;
+    *format = MediaFormat::Video(source_->Width(), source_->Height(), source_->Format(), Rational{fps, 1},
+                                 hardware ? PixelFormat::kRGB32 : PixelFormat::kUnknown);
     return true;
 }
 
@@ -74,16 +74,14 @@ void ScreenCaptureNode::CaptureStep() {
         return;
     }
     const double pts = static_cast<double>(next_slot_++) * interval_;
-    // BGRA in memory, which PixelFormat::kRGB32 names on little-endian.
-    MediaFrame frame = pool_.Acquire(source_->Width(), source_->Height(), AV_PIX_FMT_BGRA);
-    if (!frame.IsValid()) {
-        SPDLOG_WARN("ScreenCaptureNode: out of frame memory, slot dropped");
-        dropped_.fetch_add(1, std::memory_order_relaxed);
-        return;
-    }
-    if (!source_->Grab(frame.PlaneData(0), frame.PlaneLinesize(0))) {
+    MediaFrame frame;
+    if (!source_->Grab(&frame)) {
         PostError("the screen can no longer be captured");
         SleepFor(1.0);
+        return;
+    }
+    if (!frame.IsValid()) {
+        dropped_.fetch_add(1, std::memory_order_relaxed);
         return;
     }
     if (Emit(MediaBuffer(std::move(frame), Timestamp{pts}))) {

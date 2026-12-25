@@ -6,7 +6,6 @@
 #include <memory>
 #include <string>
 
-#include "base/media_frame.h"
 #include "mvp/record_options.h"
 #include "nodes/live_source_node.h"
 
@@ -18,7 +17,8 @@ namespace mvp::graph {
 
 /// Captures a desktop area (monitor, region or window) as BGRA frames at a
 /// constant rate, with the mouse cursor drawn in, like ffmpeg's gdigrab
-/// (draw_mouse) and OBS's display capture.
+/// (draw_mouse) and OBS's display capture. Hardware frames when the graph has
+/// a GPU device, frames in system memory otherwise.
 ///
 /// Frame n is due at n / frame_rate on the running time. A grab that comes
 /// late skips the slots it missed instead of bursting to catch up, and
@@ -48,7 +48,6 @@ class ScreenCaptureNode : public LiveSourceNode {
 
     // Device thread only.
     std::unique_ptr<capture::ScreenSource> source_;
-    MediaFramePool pool_;
     int64_t next_slot_{0};
 
     std::atomic<int64_t> captured_{0};

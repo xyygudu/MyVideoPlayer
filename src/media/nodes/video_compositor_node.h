@@ -16,12 +16,15 @@ struct SwsContext;
 
 namespace mvp::graph {
 
+class MediaGraph;
+
 /// Draws a picture-in-picture overlay (the camera) onto the main video (the
-/// screen), both BGRA. Active, two inputs: the main input paces the output;
-/// the overlay input is drained without blocking and its newest frame is
-/// drawn, like OBS's asynchronous sources or ffmpeg's overlay filter with
-/// eof_action=pass. An overlay that stopped arriving (camera unplugged) is
-/// hidden instead of freezing on screen.
+/// screen), both BGRA; the main video may be in GPU memory and stays there.
+/// Active, two inputs: the main input paces the output; the overlay input is
+/// drained without blocking and its newest frame is drawn, like OBS's
+/// asynchronous sources or ffmpeg's overlay filter with eof_action=pass. An
+/// overlay that stopped arriving (camera unplugged) is hidden instead of
+/// freezing on screen.
 class VideoCompositorNode : public INode {
   public:
     explicit VideoCompositorNode(CameraOverlayOptions options);
@@ -40,6 +43,7 @@ class VideoCompositorNode : public INode {
     ThreadingMode Threading() const override { return ThreadingMode::kActive; }
     NodeState State() const override { return state_; }
     std::string Name() const override { return "VideoCompositorNode"; }
+    void Attach(MediaGraph* graph) override { graph_ = graph; }
 
   private:
     struct Placement {
@@ -50,9 +54,10 @@ class VideoCompositorNode : public INode {
     };
 
     void ComposeLoop();
-    /// Takes every queued overlay frame and keeps the newest, scaled.
+    /// Takes every queued overlay frame and prepares the newest.
     void DrainOverlay();
-    void ScaleOverlay(const MediaFrame& source);
+    /// Scales, mirrors and frames `source`, ready to be copied onto the canvas.
+    void PrepareOverlay(const MediaFrame& source);
     void DrawOverlay(MediaFrame& canvas, double pts);
     Placement PlaceOverlay(int source_width, int source_height) const;
 
@@ -61,6 +66,7 @@ class VideoCompositorNode : public INode {
     std::unique_ptr<InputPort> overlay_input_;
     std::unique_ptr<OutputPort> output_port_;
     NodeState state_{NodeState::kIdle};
+    MediaGraph* graph_{nullptr};
 
     std::thread thread_;
     std::atomic<bool> running_{false};
@@ -69,9 +75,11 @@ class VideoCompositorNode : public INode {
     int canvas_width_{0};
     int canvas_height_{0};
     SwsContext* sws_{nullptr};
+    MediaFramePool scaled_pool_;
     MediaFramePool overlay_pool_;
-    MediaFrame overlay_;  // Newest overlay, already scaled; invalid until the first
-    Placement overlay_place_;
+    MediaFrame overlay_;  // Newest overlay with its frame; invalid until the first
+    int overlay_x_{0};
+    int overlay_y_{0};
     double overlay_pts_{0.0};
     bool overlay_ended_{false};
 };
