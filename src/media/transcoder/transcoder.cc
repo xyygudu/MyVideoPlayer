@@ -1,9 +1,11 @@
 #include "mvp/transcoder.h"
 
 #include <algorithm>
+#include <cmath>
 #include <mutex>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include <spdlog/spdlog.h>
 
@@ -15,6 +17,7 @@
 #include "nodes/demux_node.h"
 #include "nodes/encoder_node.h"
 #include "nodes/mux_node.h"
+#include "transcoder/transcode_output.h"
 
 namespace mvp {
 namespace {
@@ -58,22 +61,26 @@ class Transcoder::Impl {
 
   private:
     bool BuildGraph();
-    void WireBranch(graph::OutputPort* demux_output, const EncodeParams& params,
-                    graph::MuxNode* mux, int mux_port_index);
+    bool WireBranch(graph::OutputPort* demux_output, const EncodeParams& params,
+                    graph::InputPort* mux_input);
     void OnProgress(double pts_seconds);
     void StartEventThread();
     void StopEventThread();
     /// Ends the run once: the first caller stops the graph and reports.
     void Complete(TranscodeResult result);
+    TranscodeResult FinishOutput(TranscodeResult result);
 
     std::string input_url_;
     std::string output_path_;
     TranscodeOptions options_;
     SourceInfo info_;
 
+    std::unique_ptr<TranscodeOutput> output_;  // Outlives graph file handles.
     std::unique_ptr<graph::MediaGraph> graph_;
-    const graph::INode* mux_{nullptr};  // Its EOS means the output is complete
-    std::thread event_thread_;          // Drains graph_->Bus() during a run
+    const graph::MuxNode* mux_{nullptr};
+    std::vector<const graph::EncoderNode*> encoders_;
+    std::thread event_thread_;
+    double last_progress_{-1.0};  // Mux thread only while running.
 
     std::mutex mutex_;
     bool completed_{true};  // Guarded by mutex_; true while no run is active
@@ -103,11 +110,15 @@ bool Transcoder::Impl::Start() {
     }
     StopEventThread();  // The previous run's thread, already done.
     graph_.reset();
+    mux_ = nullptr;
+    encoders_.clear();
+    last_progress_ = -1.0;
+    output_ = std::make_unique<TranscodeOutput>();
     {
         std::lock_guard lock(mutex_);
         completed_ = false;
     }
-    if (!BuildGraph() || !graph_->Start()) {
+    if (!output_->Check(input_url_, output_path_) || !BuildGraph() || !graph_->Start()) {
         SPDLOG_ERROR("Transcoder: failed to start '{}' -> '{}'", input_url_, output_path_);
         Complete(TranscodeResult::kFailed);
         return false;
@@ -118,6 +129,9 @@ bool Transcoder::Impl::Start() {
 
 void Transcoder::Impl::StartEventThread() {
     graph::MessageBus* bus = &graph_->Bus();
+    // Even a run that already reached EOS must see its joinable thread
+    // installed before Complete() can notify a reentrant client.
+    std::lock_guard lock(mutex_);
     event_thread_ = std::thread([this, bus] {
         while (auto msg = bus->Wait()) {
             if (msg->type == graph::GraphMessageType::kError) {
@@ -126,7 +140,7 @@ void Transcoder::Impl::StartEventThread() {
                 Complete(TranscodeResult::kFailed);
                 return;  // *this may be gone: the callback can destroy it.
             }
-            if (msg->source == mux_) {
+            if (msg->type == graph::GraphMessageType::kEos && msg->source == mux_) {
                 Complete(TranscodeResult::kSucceeded);
                 return;
             }
@@ -163,12 +177,30 @@ void Transcoder::Impl::Complete(TranscodeResult result) {
     if (graph_) {
         graph_->Stop();
     }
+    result = FinishOutput(result);
+    output_.reset();  // Clean up before the client can start the next run.
     SPDLOG_INFO("Transcoder: '{}' -> '{}' {}", input_url_, output_path_, ResultName(result));
     // A local copy: the callback may destroy *this (and completion_cb_).
     CompletionCallback notify = completion_cb_;
+    if (result == TranscodeResult::kSucceeded && progress_cb_) {
+        progress_cb_(100.0);
+    }
     if (notify) {
         notify(result);
     }
+}
+
+TranscodeResult Transcoder::Impl::FinishOutput(TranscodeResult result) {
+    if (result == TranscodeResult::kFailed) return result;
+    // Cancel may have claimed completion before the bus consumed an error.
+    // All node threads have now joined, including any best-effort trailer.
+    if (mux_->Failed() || std::any_of(encoders_.begin(), encoders_.end(),
+                                      [](const auto* node) { return node->Failed(); })) {
+        return TranscodeResult::kFailed;
+    }
+    const bool partial = result == TranscodeResult::kCancelled;
+    if (partial && !mux_->HasPackets()) return result;
+    return output_->Publish(partial) ? result : TranscodeResult::kFailed;
 }
 
 bool Transcoder::Impl::BuildGraph() {
@@ -180,6 +212,11 @@ bool Transcoder::Impl::BuildGraph() {
 
     bool want_video = !options_.video.codec_name.empty() && !info_.video_streams.empty();
     bool want_audio = !options_.audio.codec_name.empty() && !info_.audio_streams.empty();
+    if (!want_video && !want_audio) {
+        SPDLOG_ERROR("Transcoder: no selected streams available in '{}'", input_url_);
+        return false;
+    }
+    if (!output_->Stage()) return false;
     int video_idx = want_video ? info_.video_streams[0].index : -1;
     int audio_idx = want_audio ? info_.audio_streams[0].index : -1;
 
@@ -190,18 +227,22 @@ bool Transcoder::Impl::BuildGraph() {
     demux_options.correct_ts_discontinuities = true;
     auto* demux = static_cast<graph::DemuxNode*>(graph_->AddNode(std::make_unique<graph::DemuxNode>(
         input_url_, video_idx, audio_idx, demux_options)));
+    graph::MuxOptions mux_options;
+    mux_options.offline = true;
     auto* mux = static_cast<graph::MuxNode*>(graph_->AddNode(
-        std::make_unique<graph::MuxNode>(output_path_, want_video, want_audio)));
+        std::make_unique<graph::MuxNode>(output_->WritePath(), want_video, want_audio, mux_options)));
     mux->SetProgressHook([this](double pts) { OnProgress(pts); });
     mux_ = mux;
 
-    if (want_video) {
-        WireBranch(demux->Outputs()[0], options_.video, mux, 0);
+    const auto outputs = demux->Outputs();
+    const auto inputs = mux->Inputs();
+    if (outputs.size() != inputs.size() || outputs.size() != size_t(want_audio) + size_t(want_video)) {
+        SPDLOG_ERROR("Transcoder: inconsistent stream port count");
+        return false;
     }
-    if (want_audio) {
-        int demux_port = want_video ? 1 : 0;
-        int mux_port = want_video ? 1 : 0;
-        WireBranch(demux->Outputs()[demux_port], options_.audio, mux, mux_port);
+    for (size_t i = 0; i < outputs.size(); ++i) {
+        const auto& params = (want_video && i == 0) ? options_.video : options_.audio;
+        if (!WireBranch(outputs[i], params, inputs[i])) return false;
     }
 
     if (!graph_->Open()) {
@@ -219,28 +260,33 @@ bool Transcoder::Impl::BuildGraph() {
     return true;
 }
 
-void Transcoder::Impl::WireBranch(graph::OutputPort* demux_output,
-                                  const EncodeParams& params, graph::MuxNode* mux,
-                                  int mux_port_index) {
+bool Transcoder::Impl::WireBranch(graph::OutputPort* demux_output,
+                                  const EncodeParams& params, graph::InputPort* mux_input) {
     auto* dec = static_cast<graph::DecoderNode*>(
-        graph_->AddNode(std::make_unique<graph::DecoderNode>()));
+        graph_->AddNode(std::make_unique<graph::DecoderNode>(/*allow_hardware=*/false, /*offline=*/true)));
     auto* enc = static_cast<graph::EncoderNode*>(
-        graph_->AddNode(std::make_unique<graph::EncoderNode>(params)));
-
-    graph_->Connect(demux_output, dec->Inputs()[0],
-                    graph::LinkCapacity::ForPackets());
-    graph_->Connect(dec->Outputs()[0], enc->Inputs()[0],
-                    graph::LinkCapacity::ForFrames(kTranscodeFrameDepth));
-    graph_->Connect(enc->Outputs()[0], mux->Inputs()[mux_port_index],
-                    graph::LinkCapacity::ForPackets());
+        graph_->AddNode(std::make_unique<graph::EncoderNode>(params, /*offline=*/true)));
+    encoders_.push_back(enc);
+    return graph_->Connect(demux_output, dec->Inputs()[0], graph::LinkCapacity::ForPackets()) &&
+           graph_->Connect(dec->Outputs()[0], enc->Inputs()[0],
+                           graph::LinkCapacity::ForFrames(kTranscodeFrameDepth)) &&
+           graph_->Connect(enc->Outputs()[0], mux_input, graph::LinkCapacity::ForPackets());
 }
 
 void Transcoder::Impl::OnProgress(double pts_seconds) {
-    if (!progress_cb_ || info_.duration <= 0.0) {
+    if (!progress_cb_ || !(info_.duration > 0.0)) {
         return;
     }
-    double pct = std::clamp((pts_seconds / info_.duration) * 100.0, 0.0, 100.0);
-    progress_cb_(pct);
+    if (last_progress_ < 0.0) {
+        last_progress_ = 0.0;
+        progress_cb_(0.0);
+    }
+    if (!std::isfinite(pts_seconds)) return;
+    const double pct = std::clamp((pts_seconds / info_.duration) * 100.0, 0.0, 99.0);
+    if (pct > last_progress_) {
+        last_progress_ = pct;
+        progress_cb_(pct);
+    }
 }
 
 // --- Transcoder public interface (delegates to Impl) ---

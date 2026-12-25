@@ -2,7 +2,9 @@
 #define MVP_NODES_ENCODER_NODE_H_
 
 #include <atomic>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -13,6 +15,7 @@
 #include "graph/node.h"
 #include "graph/port.h"
 #include "mvp/transcode_options.h"
+#include "nodes/transcode_timing.h"
 
 extern "C" {
 #include <libavutil/pixfmt.h>
@@ -21,11 +24,10 @@ extern "C" {
 
 struct AVCodec;
 struct AVCodecContext;
-struct AVAudioFifo;
 struct SwsContext;
 
 namespace mvp {
-class AudioResampler;
+class AudioTimeline;
 }  // namespace mvp
 
 namespace mvp::gpu {
@@ -55,7 +57,8 @@ class MediaGraph;
 ///   stops the node, so a broken output is never reported as complete.
 class EncoderNode : public INode {
   public:
-    explicit EncoderNode(mvp::EncodeParams params);
+    /// Offline transcodes preserve source timing and fail on conversion loss.
+    explicit EncoderNode(mvp::EncodeParams params, bool offline = false);
     ~EncoderNode() override;
 
     // --- INode interface ---
@@ -81,6 +84,9 @@ class EncoderNode : public INode {
     /// Set graph reference for error reporting.
     void Attach(MediaGraph* graph) override { graph_ = graph; }
 
+    /// Read only after Stop() has joined the worker, including on cancellation.
+    bool Failed() const { return failed_; }
+
   private:
     void EncodeLoop();
     /// False when encoding must stop (fatal error posted, or graph stopping).
@@ -99,11 +105,13 @@ class EncoderNode : public INode {
     void ConfigureAudioContext(const AudioFormat& fmt);
     void ApplyRateControl(struct AVDictionary** opts);
     void ApplyConstantQuality(struct AVDictionary** opts);
-    void PublishNegotiatedOutputFormat();
+    bool PublishNegotiatedOutputFormat();
 
     // EncodeLoop helpers
     void ProcessFrame(MediaBuffer& buf);
-    void EncodeVideoFrame(MediaFrame& mf, int64_t pts_ticks);
+    void ProcessOfflineVideo(MediaFrame& mf);
+    void DropVideoFrame(int64_t pts);
+    bool EncodeVideoFrame(MediaFrame& mf, int64_t pts_ticks, int64_t duration = 0);
     void HandleEos();
     MediaFrame ConvertVideoFrame(const MediaFrame& src);
     /// A BGRA frame in GPU memory as the encoder takes it; invalid on failure.
@@ -111,19 +119,14 @@ class EncoderNode : public INode {
     /// False when encoding must stop (see DrainPackets).
     bool SendFrameAndDrain(AVFrame* frame);
 
-    // Audio FIFO: feed encoders exactly frame_size samples/frame (AAC: 1024).
-    bool EnsureAudioFifo();
     void ProcessAudioFrame(MediaFrame& mf, int64_t pts_ticks);
-    /// Resamples `in` (null = drain the resampler) into the FIFO.
-    bool ResampleIntoFifo(const AVFrame* in);
-    void SendCompleteAudioFrames();
-    void FlushAudioFifo();
 
     NodeState state_{NodeState::kIdle};
     std::string name_{"EncoderNode"};
     MediaGraph* graph_{nullptr};
 
     mvp::EncodeParams params_;
+    const bool offline_;
     bool global_header_{false};
     const AVCodec* codec_{nullptr};
     MediaType media_type_{MediaType::kUnknown};
@@ -141,15 +144,14 @@ class EncoderNode : public INode {
     bool rgb_to_yuv_{false};  // RGB input, YUV encoder: converted and tagged as BT.709
     std::unique_ptr<gpu::VideoConverter> gpu_converter_;  // Input is BGRA in GPU memory
     bool encodes_gpu_frames_{false};                      // Without reading them back
-    std::unique_ptr<AudioResampler> resampler_;  // audio, created with the codec
-    AVFramePtr resampled_;                       // resampler output, reused
-    AVAudioFifo* audio_fifo_{nullptr};  // audio frame-size buffer, lazy
-    int64_t audio_next_pts_{0};  // pts (time_base units) of first unconsumed sample
-    bool audio_pts_valid_{false};
+    std::unique_ptr<AudioTimeline> audio_;  // Resampler, timing and encoder frame-size FIFO
     // Encode thread only: last pts handed to the video encoder, which needs
     // them strictly increasing; AV_NOPTS_VALUE before the first frame.
     int64_t last_video_pts_{AV_NOPTS_VALUE};
     int64_t dropped_video_frames_{0};
+    std::optional<VideoTimeline> video_timeline_;  // Offline only, fixed during negotiation
+    std::optional<MediaFrame> pending_video_;      // One frame of duration lookahead
+    std::map<int64_t, int64_t> video_durations_;   // In-flight frames, keyed by display PTS
     MediaFramePool video_scratch_pool_;
     bool logged_rescale_{false};
     int current_serial_{0};  // Epoch of the frame being encoded; stamps output

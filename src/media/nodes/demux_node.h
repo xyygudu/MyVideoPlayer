@@ -93,13 +93,10 @@ class DemuxNode : public INode {
     void DemuxLoop();
     void CloseFormatContext();
 
-    
     bool OpenFile();
-    void FindStreams();
-    MediaFormat MakeStreamFormat(int stream_index, MediaType type,
-                                 Rational frame_rate) const;
+    bool NegotiateStream(int index, MediaType type, OutputPort* port) const;
 
-    // DemuxLoop helpers
+    /// Shared by negotiation and routing: selected streams only, video first.
     std::pair<OutputPort*, OutputPort*> StreamPorts() const;
     bool HandlePendingSeek();
     bool HasPendingSeek() const;
@@ -135,7 +132,7 @@ class DemuxNode : public INode {
     int audio_stream_index_{-1};
     int video_stream_index_{-1};
 
-    // Output ports (one per stream, created in Prepare)
+    // One port per selected stream, created in the constructor.
     std::vector<std::unique_ptr<OutputPort>> output_ports_;
 
     // Worker thread

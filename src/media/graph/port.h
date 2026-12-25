@@ -32,6 +32,10 @@ class InputPort {
     /// usable is queued.
     std::optional<MediaBuffer> TryPull();
 
+    /// Wake one fan-in consumer on push (including EOS) or abort. Bind
+    /// before starting the graph; returns false if no active Link exists.
+    bool BindReadySignal(const std::shared_ptr<LinkReadySignal>& signal);
+
     /// Bind the graph-wide seek generation counter. Called by
     /// MediaGraph::Connect; the port only ever reads it.
     void BindSeekEpoch(const std::atomic<int>* epoch) { seek_epoch_ = epoch; }

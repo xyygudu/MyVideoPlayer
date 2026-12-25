@@ -42,17 +42,23 @@ bool RangesOverlap(int min_a, int max_a, int min_b, int max_b) {
 // --- MediaFormat factory methods ---
 
 MediaFormat MediaFormat::Video(int width, int height, PixelFormat fmt,
-                              Rational frame_rate, PixelFormat hw_sw_format) {
+                              Rational frame_rate, PixelFormat hw_sw_format,
+                              Rational time_base, Rational sample_aspect_ratio) {
     MediaFormat f;
     f.media_type_ = MediaType::kVideo;
-    f.payload_ = VideoFormat{width, height, fmt, hw_sw_format, frame_rate};
+    f.time_base_ = time_base;
+    if (sample_aspect_ratio.num <= 0 || sample_aspect_ratio.den <= 0) {
+        sample_aspect_ratio = {};
+    }
+    f.payload_ = VideoFormat{width, height, fmt, hw_sw_format, frame_rate, sample_aspect_ratio};
     return f;
 }
 
 MediaFormat MediaFormat::Audio(int sample_rate, int channels,
-                              SampleFormat fmt) {
+                              SampleFormat fmt, Rational time_base) {
     MediaFormat f;
     f.media_type_ = MediaType::kAudio;
+    f.time_base_ = time_base;
     f.payload_ = AudioFormat{sample_rate, channels, fmt};
     return f;
 }
@@ -71,7 +77,10 @@ MediaFormat MediaFormat::FromStream(int codec_id, Rational time_base,
     if (codecpar) {
         // Deep copy codec parameters with custom deleter
         AVCodecParameters* p = avcodec_parameters_alloc();
-        avcodec_parameters_copy(p, codecpar);
+        if (!p || avcodec_parameters_copy(p, codecpar) < 0) {
+            avcodec_parameters_free(&p);
+            return {};
+        }
         enc.codec_params = std::shared_ptr<AVCodecParameters>(
             p, [](AVCodecParameters* x) { avcodec_parameters_free(&x); });
     }

@@ -17,6 +17,7 @@ enum class BufferFlags : uint32_t {
     kDiscontinuity = 1 << 1, // PTS discontinuity (after seek)
     kKeyFrame = 1 << 2,      // Contains a keyframe
     kCorrupt = 1 << 3,       // Data is corrupted
+    kLastPacket = 1 << 4,    // Last encoded packet in decode order, before EOS
 };
 
 inline BufferFlags operator|(BufferFlags a, BufferFlags b) {

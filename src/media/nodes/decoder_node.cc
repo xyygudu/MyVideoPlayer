@@ -14,6 +14,7 @@ extern "C" {
 #include "gpu/gpu_device.h"
 #include "gpu/pixel_format_map.h"
 #include "graph/media_graph.h"
+#include "nodes/transcode_timing.h"
 
 namespace mvp::graph {
 
@@ -49,7 +50,8 @@ bool InitHwFramesContext(AVCodecContext* ctx, gpu::GpuDevice* device,
 
 }  // namespace
 
-DecoderNode::DecoderNode(bool allow_hardware) : allow_hardware_(allow_hardware) {
+DecoderNode::DecoderNode(bool allow_hardware, bool offline)
+    : allow_hardware_(allow_hardware), offline_(offline) {
     input_port_ = std::make_unique<InputPort>(this);
     output_port_ = std::make_unique<OutputPort>(this);
 }
@@ -78,6 +80,10 @@ bool DecoderNode::Negotiate() {
     negotiated_codecpar_ = enc.codec_params.get();
     time_base_ = {fmt.time_base().num, fmt.time_base().den};
     media_type_ = fmt.media_type();
+    if (offline_ && (time_base_.num <= 0 || time_base_.den <= 0)) {
+        SPDLOG_ERROR("DecoderNode: invalid source time base {}/{}", time_base_.num, time_base_.den);
+        return false;
+    }
 
     // Derive output format from codec params (no codec open). Pixel format
     // may be a hardware domain when the downstream chain accepts one; the
@@ -85,16 +91,21 @@ bool DecoderNode::Negotiate() {
     if (media_type_ == MediaType::kVideo) {
         name_ = "DecoderNode(video)";
         frame_rate_ = enc.frame_rate;
+        if (offline_) {
+            const auto sar = negotiated_codecpar_->sample_aspect_ratio;
+            sample_aspect_ratio_ = {sar.num, sar.den};
+        }
         const AVCodec* codec =
             avcodec_find_decoder(negotiated_codecpar_->codec_id);
         output_port_->SetFormat(MediaFormat::Video(
             negotiated_codecpar_->width, negotiated_codecpar_->height,
-            PickOutputPixelFormat(codec), frame_rate_));
+            PickOutputPixelFormat(codec), frame_rate_, PixelFormat::kUnknown,
+            OutputTimeBase(), sample_aspect_ratio_));
     } else if (media_type_ == MediaType::kAudio) {
         name_ = "DecoderNode(audio)";
         output_port_->SetFormat(MediaFormat::Audio(
             negotiated_codecpar_->sample_rate,
-            negotiated_codecpar_->ch_layout.nb_channels, SampleFormat::kFloat));
+            negotiated_codecpar_->ch_layout.nb_channels, SampleFormat::kFloat, OutputTimeBase()));
     }
     return true;
 }
@@ -185,6 +196,9 @@ bool DecoderNode::TryOpenCodec(const AVCodec* codec,
         return false;
     }
 
+    if (offline_) {
+        codec_ctx_->pkt_timebase = time_base_;
+    }
     if (use_hw) {
         // FFmpeg picks the actual format at open via GetFormat; `opaque`
         // must outlive codec_ctx_ — the device is graph-owned.
@@ -298,9 +312,9 @@ void DecoderNode::DrainFrames() {
             break;
         }
 
-        double frame_pts = (frame->pts != AV_NOPTS_VALUE)
-                               ? frame->pts * av_q2d(time_base_)
-                               : 0.0;
+        const double frame_pts = offline_
+            ? SetOfflineFrameTiming(*frame.get(), time_base_)
+            : (frame->pts != AV_NOPTS_VALUE ? frame->pts * av_q2d(time_base_) : 0.0);
         if (DropForSeek(frame_pts)) {
             continue;
         }
@@ -360,7 +374,8 @@ void DecoderNode::MaybeAnnounceFormat(const AVFrame* frame) {
                 frame->format, static_cast<int>(pf), static_cast<int>(sw),
                 pool_init);
     output_port_->SetFormat(MediaFormat::Video(frame->width, frame->height, pf,
-                                               frame_rate_, sw));
+                                               frame_rate_, sw, OutputTimeBase(),
+                                               sample_aspect_ratio_));
 }
 
 void DecoderNode::MaybeFlushOnSerialChange(int serial) {

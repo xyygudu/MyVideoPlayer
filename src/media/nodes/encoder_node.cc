@@ -1,10 +1,11 @@
 #include "nodes/encoder_node.h"
 
+#include <cmath>
+#include <limits>
 #include <utility>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
-#include <libavutil/audio_fifo.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/dict.h>
 #include <libavutil/pixdesc.h>
@@ -13,7 +14,7 @@ extern "C" {
 }
 #include <spdlog/spdlog.h>
 
-#include "audio/audio_resampler.h"
+#include "audio/audio_timeline.h"
 #include "base/ffmpeg_utils.h"
 #include "gpu/gpu_device.h"
 #include "gpu/pixel_format_map.h"
@@ -61,9 +62,9 @@ void TagAsBt709(AVCodecContext* ctx) {
     ctx->color_range = AVCOL_RANGE_MPEG;
 }
 
-void ConvertRgbAsBt709(SwsContext* sws) {
+bool ConvertRgbAsBt709(SwsContext* sws) {
     const int* bt709 = sws_getCoefficients(SWS_CS_ITU709);
-    sws_setColorspaceDetails(sws, bt709, 1, bt709, 0, 0, 1 << 16, 1 << 16);
+    return sws_setColorspaceDetails(sws, bt709, 1, bt709, 0, 0, 1 << 16, 1 << 16) >= 0;
 }
 
 bool EndsWith(const std::string& text, const char* suffix) {
@@ -127,7 +128,8 @@ void ChooseChannelLayout(const AVCodec* codec, int channels, AVChannelLayout* ou
 
 }  // namespace
 
-EncoderNode::EncoderNode(mvp::EncodeParams params) : params_(std::move(params)) {
+EncoderNode::EncoderNode(mvp::EncodeParams params, bool offline)
+    : params_(std::move(params)), offline_(offline) {
     input_port_ = std::make_unique<InputPort>(this);
     output_port_ = std::make_unique<OutputPort>(this);
 }
@@ -153,9 +155,18 @@ bool EncoderNode::Negotiate() {
         return false;
     }
 
+    Rational frame_rate;
     if (media_type_ == MediaType::kVideo) {
-        Rational fr = fmt.AsVideo().frame_rate;
-        time_base_ = (fr.num > 0) ? AVRational{fr.den, fr.num} : AVRational{1, 25};
+        const Rational fr = fmt.AsVideo().frame_rate;
+        if (offline_) {
+            const Rational tb = fmt.time_base();
+            video_timeline_.emplace(AVRational{tb.num, tb.den}, AVRational{fr.num, fr.den});
+            time_base_ = video_timeline_->TimeBase();
+            const auto rate = video_timeline_->FrameRate();
+            frame_rate = {rate.num, rate.den};
+        } else {
+            time_base_ = (fr.num > 0) ? AVRational{fr.den, fr.num} : AVRational{1, 25};
+        }
     } else {
         // Audio pts count samples, so the time base follows the encoder rate.
         const int source_rate = fmt.AsAudio().sample_rate;
@@ -174,11 +185,11 @@ bool EncoderNode::Negotiate() {
                          HeaderPlacement::kGlobal;
     }
 
-    // Preliminary output format: codec_id + time_base only. Real codec
+    // Preliminary output format: codec_id and timing only. Real codec
     // parameters (extradata) are only known after avcodec_open2 in
     // Prepare(), see PublishNegotiatedOutputFormat().
     output_port_->SetFormat(MediaFormat::FromStream(
-        codec_->id, {time_base_.num, time_base_.den}, {0, 1}, nullptr,
+        codec_->id, {time_base_.num, time_base_.den}, frame_rate, nullptr,
         media_type_));
     return true;
 }
@@ -229,7 +240,10 @@ bool EncoderNode::Prepare() {
         return false;
     }
 
-    PublishNegotiatedOutputFormat();
+    if (!PublishNegotiatedOutputFormat()) {
+        state_ = NodeState::kError;
+        return false;
+    }
     state_ = NodeState::kPrepared;
     return true;
 }
@@ -239,8 +253,8 @@ bool EncoderNode::OpenCodec() {
         if (!OpenContext(AV_PIX_FMT_NONE)) {
             return false;
         }
-        resampler_ = std::make_unique<AudioResampler>(
-            codec_ctx_->sample_fmt, codec_ctx_->sample_rate, codec_ctx_->ch_layout);
+        audio_ = std::make_unique<AudioTimeline>(
+            *codec_ctx_, offline_, running_, [this](AVFrame* frame) { return SendFrameAndDrain(frame); });
         return true;
     }
     const VideoFormat& fmt = input_port_->Format().AsVideo();
@@ -290,6 +304,12 @@ bool EncoderNode::OpenContext(AVPixelFormat pix_fmt) {
         avcodec_free_context(&codec_ctx_);
         return false;
     }
+    if (video_timeline_ && av_cmp_q(codec_ctx_->time_base, time_base_) != 0) {
+        SPDLOG_ERROR("{}: encoder cannot preserve the requested video time base {}/{}",
+                     name_, time_base_.num, time_base_.den);
+        avcodec_free_context(&codec_ctx_);
+        return false;
+    }
     return true;
 }
 
@@ -297,6 +317,11 @@ void EncoderNode::ConfigureVideoContext(const VideoFormat& fmt, AVPixelFormat pi
     codec_ctx_->width = fmt.width;
     codec_ctx_->height = fmt.height;
     codec_ctx_->pix_fmt = pix_fmt;
+    if (video_timeline_) {
+        codec_ctx_->framerate = video_timeline_->FrameRate();
+        codec_ctx_->sample_aspect_ratio = {fmt.sample_aspect_ratio.num, fmt.sample_aspect_ratio.den};
+        codec_ctx_->flags |= AV_CODEC_FLAG_FRAME_DURATION;
+    }
     if (gpu::FromAvPixelFormat(pix_fmt) == fmt.pixel_format && gpu_converter_) {
         codec_ctx_->sw_pix_fmt = AV_PIX_FMT_NV12;
         codec_ctx_->hw_frames_ctx = av_buffer_ref(gpu_converter_->OutputFrames());
@@ -351,13 +376,23 @@ void EncoderNode::ApplyConstantQuality(AVDictionary** opts) {
     }
 }
 
-void EncoderNode::PublishNegotiatedOutputFormat() {
+bool EncoderNode::PublishNegotiatedOutputFormat() {
     AVCodecParameters* av_params = avcodec_parameters_alloc();
-    avcodec_parameters_from_context(av_params, codec_ctx_);
-    output_port_->SetFormat(MediaFormat::FromStream(
-        codec_ctx_->codec_id, {time_base_.num, time_base_.den}, {0, 1},
-        av_params, media_type_));
+    if (!av_params || avcodec_parameters_from_context(av_params, codec_ctx_) < 0) {
+        avcodec_parameters_free(&av_params);
+        SPDLOG_ERROR("{}: could not export encoder parameters", name_);
+        return false;
+    }
+    const auto rate = video_timeline_ ? video_timeline_->FrameRate() : AVRational{0, 1};
+    auto format = MediaFormat::FromStream(codec_ctx_->codec_id, {time_base_.num, time_base_.den},
+                                          {rate.num, rate.den}, av_params, media_type_);
     avcodec_parameters_free(&av_params);
+    if (!format.IsEncoded()) {
+        SPDLOG_ERROR("{}: could not copy encoder parameters", name_);
+        return false;
+    }
+    output_port_->SetFormat(std::move(format));
+    return true;
 }
 
 bool EncoderNode::Start() {
@@ -408,12 +443,9 @@ void EncoderNode::CloseCodec() {
         sws_ctx_ = nullptr;
     }
     sws_source_ = {};
-    resampler_.reset();
-    if (audio_fifo_) {
-        av_audio_fifo_free(audio_fifo_);
-        audio_fifo_ = nullptr;
-        audio_pts_valid_ = false;
-    }
+    audio_.reset();
+    pending_video_.reset();
+    video_durations_.clear();
     last_video_pts_ = AV_NOPTS_VALUE;
     if (dropped_video_frames_ > 0) {
         SPDLOG_INFO("{}: {} frame(s) with non-increasing pts were dropped", name_, dropped_video_frames_);
@@ -434,6 +466,11 @@ MediaFrame EncoderNode::ConvertGpuFrame(const MediaFrame& src) {
 MediaFrame EncoderNode::ConvertVideoFrame(const MediaFrame& src) {
     const int dst_w = codec_ctx_->width;
     const int dst_h = codec_ctx_->height;
+    if (offline_ && (src.width() <= 0 || src.height() <= 0 ||
+                     !av_pix_fmt_desc_get(static_cast<AVPixelFormat>(src.format())))) {
+        Fail("video conversion: invalid input dimensions or pixel format");
+        return {};
+    }
     if (!logged_rescale_ && (src.width() != dst_w || src.height() != dst_h)) {
         SPDLOG_WARN("{}: source frame is {}x{}, scaling to the encoder's {}x{}", name_,
                     src.width(), src.height(), dst_w, dst_h);
@@ -446,132 +483,48 @@ MediaFrame EncoderNode::ConvertVideoFrame(const MediaFrame& src) {
                                     static_cast<AVPixelFormat>(src.format()), dst_w, dst_h,
                                     codec_ctx_->pix_fmt, SWS_BILINEAR, nullptr, nullptr, nullptr);
     if (!sws_ctx_) {
+        if (offline_) {
+            Fail("video conversion: sws_getCachedContext failed for input format " +
+                 std::to_string(src.format()));
+            return {};
+        }
         SPDLOG_ERROR("{}: no SwsContext for format {} -> {}", name_, src.format(),
                      static_cast<int>(codec_ctx_->pix_fmt));
         return MediaFrame();
     }
     if (source_changed) {
         sws_source_ = {src.width(), src.height(), src.format()};
-        if (rgb_to_yuv_ && IsRgbPixelFormat(src.format())) {
-            ConvertRgbAsBt709(sws_ctx_);  // A rebuilt context starts from the defaults
+        if (rgb_to_yuv_ && IsRgbPixelFormat(src.format()) && !ConvertRgbAsBt709(sws_ctx_) && offline_) {
+            Fail("video conversion: cannot configure BT.709 color conversion");
+            return {};
         }
     }
 
     MediaFrame dst = video_scratch_pool_.Acquire(dst_w, dst_h, codec_ctx_->pix_fmt);
     if (!dst.IsValid()) {
+        if (offline_) {
+            Fail("video conversion: failed to allocate a conversion frame");
+            return {};
+        }
         SPDLOG_ERROR("{}: failed to allocate a conversion frame", name_);
         return MediaFrame();
     }
     const AVFrame* src_frame = src.RawFrame();
     AVFrame* dst_frame = dst.RawFrame();
-    sws_scale(sws_ctx_, src_frame->data, src_frame->linesize, 0, src.height(),
-              dst_frame->data, dst_frame->linesize);
+    const int rows = sws_scale(sws_ctx_, src_frame->data, src_frame->linesize, 0, src.height(),
+                               dst_frame->data, dst_frame->linesize);
+    if (offline_ && rows != dst_h) {
+        Fail("video conversion: sws_scale returned " + std::to_string(rows) +
+             " rows, expected " + std::to_string(dst_h));
+        return {};
+    }
     return dst;
 }
 
-bool EncoderNode::EnsureAudioFifo() {
-    if (audio_fifo_) {
-        return true;
-    }
-    int initial = codec_ctx_->frame_size > 0 ? codec_ctx_->frame_size * 2 : 4096;
-    audio_fifo_ = av_audio_fifo_alloc(codec_ctx_->sample_fmt,
-                                      codec_ctx_->ch_layout.nb_channels, initial);
-    if (!audio_fifo_) {
-        SPDLOG_ERROR("EncoderNode: failed to allocate audio fifo");
-        return false;
-    }
-    return true;
-}
-
 void EncoderNode::ProcessAudioFrame(MediaFrame& mf, int64_t pts_ticks) {
-    // The first buffered sample carries the timestamp of the frame it came
-    // from; each full frame read out later advances by frame_size in time_base
-    // units (audio time_base is 1/sample_rate, so PTS == sample index).
-    if (!audio_pts_valid_) {
-        audio_next_pts_ = pts_ticks;
-        audio_pts_valid_ = true;
+    if (!audio_->Push(*mf.RawFrame(), pts_ticks) && !audio_->Error().empty()) {
+        Fail(audio_->Error());
     }
-    if (ResampleIntoFifo(mf.RawFrame())) {
-        SendCompleteAudioFrames();
-    }
-}
-
-bool EncoderNode::ResampleIntoFifo(const AVFrame* in) {
-    if (!resampler_->Convert(in, resampled_.get())) {
-        return false;  // Logged by the resampler; the frame is skipped.
-    }
-    const int samples = resampled_->nb_samples;
-    if (samples == 0) {
-        return true;  // Still buffered inside the resampler.
-    }
-    if (!EnsureAudioFifo()) {
-        return false;
-    }
-    const int written = av_audio_fifo_write(
-        audio_fifo_, reinterpret_cast<void**>(resampled_->extended_data), samples);
-    if (written < samples) {
-        SPDLOG_WARN("{}: audio fifo write short ({}/{})", name_, written, samples);
-    }
-    return true;
-}
-
-void EncoderNode::SendCompleteAudioFrames() {
-    if (!audio_fifo_) {
-        return;
-    }
-    int frame_size = codec_ctx_->frame_size;
-    if (frame_size <= 0) {
-        return;
-    }
-    while (av_audio_fifo_size(audio_fifo_) >= frame_size) {
-        AVFramePtr frame;
-        frame->format = codec_ctx_->sample_fmt;
-        frame->sample_rate = codec_ctx_->sample_rate;
-        av_channel_layout_copy(&frame->ch_layout, &codec_ctx_->ch_layout);
-        frame->nb_samples = frame_size;
-        if (av_frame_get_buffer(frame.get(), 0) < 0) {
-            SPDLOG_ERROR("EncoderNode: failed to allocate audio frame buffer");
-            return;
-        }
-        int read = av_audio_fifo_read(
-            audio_fifo_, reinterpret_cast<void**>(frame->data), frame_size);
-        if (read < frame_size) {
-            SPDLOG_ERROR("EncoderNode: av_audio_fifo_read short ({}/{})", read,
-                         frame_size);
-            return;
-        }
-        frame->pts = audio_next_pts_;
-        audio_next_pts_ += frame_size;
-        if (!SendFrameAndDrain(frame.get())) {
-            return;
-        }
-    }
-}
-
-void EncoderNode::FlushAudioFifo() {
-    if (!audio_fifo_) {
-        return;
-    }
-    int frame_size = codec_ctx_->frame_size;
-    int remaining = av_audio_fifo_size(audio_fifo_);
-    if (frame_size > 0 && remaining > 0) {
-        // Pad the trailing partial frame with silence so the encoder gets a
-        // complete frame_size frame (required by fixed-frame encoders like AAC).
-        int pad = frame_size - remaining;
-        AVFramePtr silence;
-        silence->format = codec_ctx_->sample_fmt;
-        silence->sample_rate = codec_ctx_->sample_rate;
-        av_channel_layout_copy(&silence->ch_layout, &codec_ctx_->ch_layout);
-        silence->nb_samples = pad;
-        if (av_frame_get_buffer(silence.get(), 0) == 0) {
-            av_samples_set_silence(silence->data, 0, pad,
-                                   silence->ch_layout.nb_channels,
-                                   static_cast<AVSampleFormat>(silence->format));
-            av_audio_fifo_write(audio_fifo_,
-                                reinterpret_cast<void**>(silence->data), pad);
-        }
-    }
-    SendCompleteAudioFrames();
 }
 
 bool EncoderNode::SendFrameAndDrain(AVFrame* frame) {
@@ -583,7 +536,7 @@ bool EncoderNode::SendFrameAndDrain(AVFrame* frame) {
         }
         ret = avcodec_send_frame(codec_ctx_, frame);
     }
-    if (ret < 0 && ret != AVERROR_EOF) {
+    if (ret < 0 && (ret != AVERROR_EOF || (offline_ && frame))) {
         Fail("avcodec_send_frame failed: " + AvErrorString(ret));
         return false;
     }
@@ -598,8 +551,21 @@ void EncoderNode::ProcessFrame(MediaBuffer& buf) {
     if (!mf.IsValid()) {
         return;
     }
-    int64_t pts_ticks =
-        static_cast<int64_t>(buf.timestamp().pts / av_q2d(time_base_) + 0.5);
+    if (video_timeline_) {
+        ProcessOfflineVideo(mf);
+        return;
+    }
+    // Offline audio uses the decoded frame's integer PTS and time base.
+    // A missing timestamp is NaN in seconds and must not be cast to int64.
+    int64_t pts_ticks = AV_NOPTS_VALUE;
+    if (!offline_) {
+        const double ticks = buf.timestamp().pts / av_q2d(time_base_) + 0.5;
+        if (!std::isfinite(ticks) || ticks >= static_cast<double>(std::numeric_limits<int64_t>::max()) ||
+            ticks <= static_cast<double>(std::numeric_limits<int64_t>::min())) {
+            return;
+        }
+        pts_ticks = static_cast<int64_t>(ticks);
+    }
 
     if (media_type_ == MediaType::kVideo) {
         EncodeVideoFrame(mf, pts_ticks);
@@ -608,23 +574,46 @@ void EncoderNode::ProcessFrame(MediaBuffer& buf) {
     }
 }
 
-void EncoderNode::EncodeVideoFrame(MediaFrame& mf, int64_t pts_ticks) {
-    // Splices and timestamp glitches can repeat or reorder pts; like the
-    // ffmpeg CLI's vfr frame sync, drop such frames instead of feeding the
-    // encoder timestamps that turn into invalid DTS at the muxer.
-    if (last_video_pts_ != AV_NOPTS_VALUE && pts_ticks <= last_video_pts_) {
-        if (dropped_video_frames_++ == 0) {
-            SPDLOG_WARN("{}: dropping frames whose pts does not increase (first at {})", name_,
-                        pts_ticks);
-        }
+void EncoderNode::ProcessOfflineVideo(MediaFrame& mf) {
+    VideoTimeline::Stamp previous;
+    switch (video_timeline_->Push(*mf.RawFrame(), previous)) {
+        case VideoTimeline::Result::kDuplicate:
+            DropVideoFrame(mf.RawFrame()->pts);
+            return;
+        case VideoTimeline::Result::kMissingTiming:
+            Fail("video timing: cannot recover missing PTS without duration, adjacent PTS or frame rate");
+            return;
+        case VideoTimeline::Result::kUnrepresentable:
+            Fail("video timing: cannot represent source PTS or duration in encoder time base");
+            return;
+        case VideoTimeline::Result::kAccepted:
+            break;
+    }
+    if (pending_video_ && !EncodeVideoFrame(*pending_video_, previous.pts, previous.duration)) {
         return;
+    }
+    pending_video_ = std::move(mf);
+}
+
+void EncoderNode::DropVideoFrame(int64_t pts) {
+    if (dropped_video_frames_++ == 0) {
+        SPDLOG_WARN("{}: dropping frames whose pts does not increase (first at {})", name_, pts);
+    }
+}
+
+bool EncoderNode::EncodeVideoFrame(MediaFrame& mf, int64_t pts_ticks, int64_t duration) {
+    // Only capture timestamps are compared after quantization. Offline
+    // duplicates have already been rejected in the native source clock.
+    if (!offline_ && last_video_pts_ != AV_NOPTS_VALUE && pts_ticks <= last_video_pts_) {
+        DropVideoFrame(pts_ticks);
+        return true;
     }
     last_video_pts_ = pts_ticks;
     if (gpu_converter_ && mf.IsHardware()) {
         mf = ConvertGpuFrame(mf);
         if (!mf.IsValid()) {
             Fail("the GPU could not convert a frame");
-            return;
+            return false;
         }
     }
     const bool needs_convert = mf.format() != static_cast<int>(codec_ctx_->pix_fmt) ||
@@ -635,26 +624,51 @@ void EncoderNode::EncodeVideoFrame(MediaFrame& mf, int64_t pts_ticks) {
     if (needs_convert) {
         converted = ConvertVideoFrame(mf);
         if (!converted.IsValid()) {
-            return;
+            return false;
         }
         frame = converted.RawFrame();
     }
     frame->pts = pts_ticks;
+    if (offline_) {
+        frame->time_base = time_base_;
+        frame->duration = duration;
+        frame->sample_aspect_ratio = codec_ctx_->sample_aspect_ratio;
+        video_durations_.emplace(pts_ticks, duration);
+    }
     // Decoded frames still carry the source's picture types; encoders such as
     // libx264 would obey them and override gop_size/max_b_frames (ffmpeg's
     // encoder stage resets them too).
     frame->pict_type = AV_PICTURE_TYPE_NONE;
     frame->flags &= ~AV_FRAME_FLAG_KEY;
-    SendFrameAndDrain(frame);
+    return SendFrameAndDrain(frame);
 }
 
 void EncoderNode::HandleEos() {
+    if (pending_video_) {
+        VideoTimeline::Stamp last;
+        if (!video_timeline_->Finish(last)) {
+            Fail("video timing: cannot determine final frame duration");
+            return;
+        }
+        if (!EncodeVideoFrame(*pending_video_, last.pts, last.duration)) {
+            return;
+        }
+        pending_video_.reset();
+    }
     if (media_type_ == MediaType::kAudio) {
-        ResampleIntoFifo(nullptr);  // Samples still held for rate conversion.
-        FlushAudioFifo();
+        if (!audio_->Finish() && offline_) {
+            if (!audio_->Error().empty()) {
+                Fail(audio_->Error());
+            }
+            return;
+        }
     }
     if (failed_ || !SendFrameAndDrain(nullptr)) {
         return;  // A failed or stopping encoder must not report completion.
+    }
+    if (!video_durations_.empty()) {
+        Fail("video encoding: missing output packets after drain");
+        return;
     }
     output_port_->Push(MediaBuffer::MakeEos(current_serial_));
 }
@@ -662,6 +676,10 @@ void EncoderNode::HandleEos() {
 bool EncoderNode::DrainPackets() {
     while (running_.load(std::memory_order_relaxed)) {
         AVPacketPtr pkt;
+        if (!pkt) {
+            Fail("av_packet_alloc failed while draining encoder");
+            return false;
+        }
         int ret = avcodec_receive_packet(codec_ctx_, pkt.get());
         if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) {
             return true;
@@ -671,8 +689,18 @@ bool EncoderNode::DrainPackets() {
             return false;
         }
 
-        if (media_type_ == MediaType::kVideo) {
-            pkt->duration = 1;  // The nominal frame interval, which is the time base
+        if (video_timeline_) {
+            // B-frames arrive in decode order. Their durations belong to
+            // the corresponding display timestamps, not the adjacent DTS.
+            const auto it = video_durations_.find(pkt->pts);
+            if (it == video_durations_.end()) {
+                Fail("video encoding: output packet has no matching frame PTS");
+                return false;
+            }
+            pkt->duration = it->second;
+            video_durations_.erase(it);
+        } else if (media_type_ == MediaType::kVideo) {
+            pkt->duration = 1;  // Capture uses the nominal frame interval.
         }
 
         Timestamp ts;
@@ -682,6 +710,9 @@ bool EncoderNode::DrainPackets() {
         BufferFlags flags = BufferFlags::kNone;
         if (pkt->flags & AV_PKT_FLAG_KEY) {
             flags = flags | BufferFlags::kKeyFrame;
+        }
+        if (video_timeline_ && !video_timeline_->HasPendingFrame() && video_durations_.empty()) {
+            flags = flags | BufferFlags::kLastPacket;
         }
         MediaBuffer buf(std::move(pkt), ts, flags);
         buf.set_serial(current_serial_);
@@ -693,6 +724,9 @@ bool EncoderNode::DrainPackets() {
 }
 
 void EncoderNode::Fail(const std::string& detail) {
+    if (failed_) {
+        return;
+    }
     SPDLOG_ERROR("{}: {}", name_, detail);
     failed_ = true;
     if (graph_) {

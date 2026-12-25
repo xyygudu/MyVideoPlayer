@@ -50,9 +50,8 @@ DemuxNode::DemuxNode(std::string file_path, int video_stream_idx,
                      int audio_stream_idx, DemuxOptions options)
     : file_path_(std::move(file_path)),
       options_(options),
-      video_stream_index_(video_stream_idx),
-      audio_stream_index_(audio_stream_idx) {
-    // 暂定output_ports_的顺序为video port在前，audio port在后
+      audio_stream_index_(audio_stream_idx),
+      video_stream_index_(video_stream_idx) {
     if (video_stream_index_ >= 0) {
         auto video_port = std::make_unique<OutputPort>(this);
         output_ports_.push_back(std::move(video_port));
@@ -88,26 +87,10 @@ bool DemuxNode::Negotiate() {
         SPDLOG_ERROR("DemuxNode: Negotiate before Open");
         return false;
     }
-    if (video_stream_index_ >= 0) {
-        if (video_stream_index_ >= static_cast<int>(format_ctx_->nb_streams)) {
-            SPDLOG_ERROR("DemuxNode: video index {} out of range (nb_streams={})",
-                         video_stream_index_, format_ctx_->nb_streams);
-            return false;
-        }
-        auto* s = format_ctx_->streams[video_stream_index_];
-        output_ports_[0]->SetFormat(MakeStreamFormat(video_stream_index_, MediaType::kVideo,
-                                                     {s->avg_frame_rate.num, s->avg_frame_rate.den}));
-    }
-    if (audio_stream_index_ >= 0) {
-        if (audio_stream_index_ >= static_cast<int>(format_ctx_->nb_streams)) {
-            SPDLOG_ERROR("DemuxNode: audio index {} out of range (nb_streams={})",
-                         audio_stream_index_, format_ctx_->nb_streams);
-            return false;
-        }
-        output_ports_[1]->SetFormat(MakeStreamFormat(audio_stream_index_, MediaType::kAudio, {0, 1}));
-    }
-
-    return true;
+    const auto [video, audio] = StreamPorts();
+    return (video || audio) &&
+           NegotiateStream(video_stream_index_, MediaType::kVideo, video) &&
+           NegotiateStream(audio_stream_index_, MediaType::kAudio, audio);
 }
 
 bool DemuxNode::Prepare() {
@@ -156,27 +139,50 @@ int DemuxNode::InterruptCallback(void* opaque) {
     return static_cast<DemuxNode*>(opaque)->abort_io_.load(std::memory_order_acquire) ? 1 : 0;
 }
 
-void DemuxNode::FindStreams() {
-    audio_stream_index_ = -1;
-    video_stream_index_ = -1;
-    for (unsigned int i = 0; i < format_ctx_->nb_streams; ++i) {
-        auto* codecpar = format_ctx_->streams[i]->codecpar;
-        if (codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
-            video_stream_index_ < 0) {
-            video_stream_index_ = static_cast<int>(i);
-        } else if (codecpar->codec_type == AVMEDIA_TYPE_AUDIO &&
-                   audio_stream_index_ < 0) {
-            audio_stream_index_ = static_cast<int>(i);
+bool DemuxNode::NegotiateStream(int index, MediaType type, OutputPort* port) const {
+    if (index == -1) {
+        return true;
+    }
+    const bool video = type == MediaType::kVideo;
+    const char* label = video ? "video" : "audio";
+    if (index < 0 || static_cast<unsigned>(index) >= format_ctx_->nb_streams || !port) {
+        SPDLOG_ERROR("DemuxNode: invalid {} stream or port for index {} (nb_streams={})",
+                     label, index, format_ctx_->nb_streams);
+        return false;
+    }
+    const AVStream* stream = format_ctx_->streams[index];
+    const AVCodecParameters* params = stream->codecpar;
+    if (!params || params->codec_type != (video ? AVMEDIA_TYPE_VIDEO : AVMEDIA_TYPE_AUDIO)) {
+        SPDLOG_ERROR("DemuxNode: stream {} is not {}", index, label);
+        return false;
+    }
+    AVRational rate{0, 1};
+    if (video) {
+        for (const auto candidate : {stream->avg_frame_rate, stream->r_frame_rate, params->framerate}) {
+            if (candidate.num > 0 && candidate.den > 0) {
+                rate = candidate;
+                break;
+            }
         }
     }
-}
-
-MediaFormat DemuxNode::MakeStreamFormat(int stream_index, MediaType type,
-                                        Rational frame_rate) const {
-    auto* stream = format_ctx_->streams[stream_index];
-    Rational tb{stream->time_base.num, stream->time_base.den};
-    return MediaFormat::FromStream(stream->codecpar->codec_id, tb, frame_rate,
-                                   stream->codecpar, type);
+    MediaFormat format = MediaFormat::FromStream(
+        params->codec_id, {stream->time_base.num, stream->time_base.den},
+        {rate.num, rate.den}, params, type);
+    if (!format.IsEncoded()) {
+        SPDLOG_ERROR("DemuxNode: failed to copy {} stream {} parameters", label, index);
+        return false;
+    }
+    if (video) {
+        // Container metadata takes precedence. Only change our private copy.
+        AVRational sar = stream->sample_aspect_ratio;
+        if (sar.num <= 0 || sar.den <= 0) {
+            sar = params->sample_aspect_ratio;
+        }
+        format.AsEncoded().codec_params->sample_aspect_ratio =
+            sar.num > 0 && sar.den > 0 ? sar : AVRational{0, 1};
+    }
+    port->SetFormat(std::move(format));
+    return true;
 }
 
 bool DemuxNode::Start() {

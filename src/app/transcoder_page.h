@@ -23,11 +23,9 @@ class IconButton;
 /// transcoder-ui spec) — no trim/passthrough/two-pass/hardware-encode
 /// controls.
 ///
-/// Thread safety: Transcoder's progress/completion callbacks fire on the
-/// graph's internal worker threads, not the GUI thread. This class never
-/// touches a QWidget directly inside those callback lambdas — each hops to
-/// the GUI thread via QMetaObject::invokeMethod(..., Qt::QueuedConnection)
-/// before calling HandleProgress/HandleCompletion.
+/// Progress/completion can arrive on a worker or synchronously on the
+/// owner thread. Always queue both to the GUI thread and check the run
+/// number there before touching widgets.
 class TranscoderPage : public QWidget {
     Q_OBJECT
 
@@ -45,6 +43,8 @@ class TranscoderPage : public QWidget {
     void OnStartOrCancelClicked();
 
   private:
+    friend class TranscoderPageTest;
+
     void SetupUi();
     QWidget* BuildFileSection();
     QWidget* BuildBasicSection();
@@ -53,10 +53,12 @@ class TranscoderPage : public QWidget {
     QWidget* BuildAdvancedForm(QWidget* parent);
     QWidget* BuildActionSection();
     mvp::TranscodeOptions BuildOptionsFromUi() const;
+    void SetOutputPath(const QString& path);
+    bool ConfirmOutput(const QString& source, const QString& output);
     void RefreshEncoderOptions();
     void SetRunningState(bool running);
-    void HandleProgress(double percent);
-    void HandleCompletion(mvp::TranscodeResult result);
+    void HandleProgress(quint64 run, double percent);
+    void HandleCompletion(quint64 run, mvp::TranscodeResult result);
 
     QLineEdit* source_path_edit_{nullptr};
     QLineEdit* output_path_edit_{nullptr};
@@ -83,6 +85,7 @@ class TranscoderPage : public QWidget {
 
     QString resolved_video_preset_{"medium"};
     std::unique_ptr<mvp::Transcoder> transcoder_;
+    quint64 run_id_{0};
     bool running_{false};
 };
 

@@ -16,11 +16,11 @@ extern "C" {
 
 namespace mvp::graph {
 
-/// Compressed stream format (Demux -> Decoder link).
-/// Carries the full codec parameters needed to open a decoder.
+/// Compressed stream format (Demux -> Decoder or Encoder -> Mux).
+/// The video codec parameters include the effective sample aspect ratio.
 struct EncodedFormat {
     int codec_id{0};
-    Rational frame_rate;  // Nominal video fps (0/1 for audio); not in codecpar
+    Rational frame_rate;  // Nominal video fps, independent of the packet time base
     std::shared_ptr<AVCodecParameters> codec_params;  // Deep copy, shared
 };
 
@@ -33,7 +33,8 @@ struct VideoFormat {
     /// or 10-bit), used by consumers that need the real layout. kUnknown for
     /// software frames and until the first hardware frame arrives.
     PixelFormat hw_sw_format{PixelFormat::kUnknown};
-    Rational frame_rate;
+    Rational frame_rate;           // Nominal fps; 0/1 if unknown
+    Rational sample_aspect_ratio;  // Pixel width / height; 0/1 if unspecified
 };
 
 /// Decoded audio frame format (Decoder -> Sink/Filter link).
@@ -53,11 +54,15 @@ class MediaFormat {
     MediaFormat() = default;
 
     // --- Factories ---
+    /// Offline decoded frames retain integer PTS and duration in the source
+    /// time base on AVFrame. MediaBuffer timestamps remain in seconds.
     static MediaFormat Video(int width, int height, PixelFormat fmt,
                              Rational frame_rate = {},
-                             PixelFormat hw_sw_format = PixelFormat::kUnknown);
-    static MediaFormat Audio(int sample_rate, int channels, SampleFormat fmt);
-    /// Compressed stream format from a demuxer (deep-copies codecpar).
+                             PixelFormat hw_sw_format = PixelFormat::kUnknown,
+                             Rational time_base = {}, Rational sample_aspect_ratio = {});
+    static MediaFormat Audio(int sample_rate, int channels, SampleFormat fmt,
+                             Rational time_base = {});
+    /// Deep-copies codecpar; returns an empty format if the copy fails.
     static MediaFormat FromStream(int codec_id, Rational time_base,
                                   Rational frame_rate,
                                   const AVCodecParameters* codecpar,

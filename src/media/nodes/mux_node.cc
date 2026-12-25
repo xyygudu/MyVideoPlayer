@@ -1,13 +1,15 @@
 #include "nodes/mux_node.h"
 
-#include <cmath>
+#include <algorithm>
 #include <utility>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/avstring.h>
+#include <libavutil/common.h>
 #include <libavutil/dict.h>
+#include <libavutil/mathematics.h>
 }
 #include <spdlog/spdlog.h>
 
@@ -15,6 +17,24 @@ extern "C" {
 #include "mvp/container_probe.h"
 
 namespace mvp::graph {
+namespace {
+
+// Compare before rescaling to the container clock. The buffer's seconds
+// field is presentation time and can go backwards with B frames.
+bool Earlier(const MediaBuffer& a, const MediaBuffer& b) {
+    if (!a.IsPacket() || !b.IsPacket()) return false;
+    const auto& left = a.AsPacket();
+    const auto& right = b.AsPacket();
+    const int64_t left_ts = left->dts != AV_NOPTS_VALUE ? left->dts : left->pts;
+    const int64_t right_ts = right->dts != AV_NOPTS_VALUE ? right->dts : right->pts;
+    if (left_ts == AV_NOPTS_VALUE || right_ts == AV_NOPTS_VALUE) return false;
+    const auto left_tb = a.timestamp().time_base;
+    const auto right_tb = b.timestamp().time_base;
+    return av_compare_ts(left_ts, {left_tb.num, left_tb.den}, right_ts,
+                         {right_tb.num, right_tb.den}) < 0;
+}
+
+}  // namespace
 
 MuxNode::MuxNode(std::string output_path, bool has_video, bool has_audio, MuxOptions options)
     : output_path_(std::move(output_path)), options_(options) {
@@ -72,7 +92,11 @@ void MuxNode::DeclareCaps() {
 
 MuxNode::~MuxNode() {
     Stop();
-    CloseOutput();
+}
+
+bool MuxNode::HasPackets() const {
+    return std::any_of(slots_.begin(), slots_.end(),
+                       [](const StreamSlot& slot) { return slot.packets != 0; });
 }
 
 bool MuxNode::Negotiate() {
@@ -95,7 +119,19 @@ bool MuxNode::Prepare() {
         return false;
     }
 
+    error_.clear();
+    ready_ = std::make_shared<LinkReadySignal>();
+    for (auto& slot : slots_) {
+        slot.packets = 0;
+        slot.eos = false;
+        if (!slot.port->BindReadySignal(ready_)) {
+            RecordFailure(std::string("no input link for ") + slot.Name());
+            state_ = NodeState::kError;
+            return false;
+        }
+    }
     if (!OpenOutput()) {
+        error_ = "preparing output failed";  // OpenOutput logged the specific stage.
         CloseOutput();
         state_ = NodeState::kError;
         return false;
@@ -112,6 +148,9 @@ bool MuxNode::OpenOutput() {
         SPDLOG_ERROR("MuxNode: failed to infer output format for '{}'", output_path_);
         return false;
     }
+    // Keep FFmpeg's finite 10 s interleave window even when a track is
+    // silent. Zero would buffer indefinitely until every stream had data.
+    format_ctx_->max_interleave_delta = 10 * AV_TIME_BASE;
     if (!CreateStreams()) {
         return false;
     }
@@ -155,7 +194,6 @@ bool MuxNode::WriteHeader() {
         }
         return false;
     }
-    header_written_ = true;
     return true;
 }
 
@@ -171,7 +209,17 @@ bool MuxNode::CreateStreams() {
             SPDLOG_ERROR("MuxNode: upstream port has no encoded format/params");
             return false;
         }
-        avcodec_parameters_copy(stream->codecpar, fmt.AsEncoded().codec_params.get());
+        const int ret =
+            avcodec_parameters_copy(stream->codecpar, fmt.AsEncoded().codec_params.get());
+        if (ret < 0) {
+            SPDLOG_ERROR("MuxNode: copying {} parameters failed: {}", slot.Name(),
+                         AvErrorString(ret));
+            return false;
+        }
+        const auto sar = stream->codecpar->sample_aspect_ratio;
+        if (slot.media_type == MediaType::kVideo && sar.num > 0 && sar.den > 0) {
+            stream->sample_aspect_ratio = sar;
+        }
         stream->time_base = {fmt.time_base().num, fmt.time_base().den};
         slot.av_stream = stream;
     }
@@ -185,23 +233,23 @@ bool MuxNode::Start() {
         return false;
     }
 
-    running_ = true;
     mux_thread_ = std::thread(&MuxNode::MuxLoop, this);
     state_ = NodeState::kRunning;
     return true;
 }
 
 void MuxNode::Stop() {
-    if (state_ != NodeState::kRunning && state_ != NodeState::kPaused) {
+    if (state_ != NodeState::kRunning && state_ != NodeState::kPaused &&
+        state_ != NodeState::kPrepared) {
         return;
     }
 
-    running_ = false;
+    ready_->Abort();  // Also wake a standalone node stopped without a graph-wide abort.
     if (mux_thread_.joinable()) {
         mux_thread_.join();
     }
-
-    CloseOutput();
+    ready_.reset();
+    CloseOutput();  // A prepared but never started node still owns the file.
     state_ = NodeState::kIdle;
 }
 
@@ -218,25 +266,39 @@ std::vector<InputPort*> MuxNode::Inputs() {
     return result;
 }
 
-void MuxNode::CloseOutput() {
-    CloseOutputFile();
-    for (auto& slot : slots_) {
-        slot.av_stream = nullptr;
-        slot.eos = false;
-    }
+void MuxNode::WaitForInput(uint64_t generation) {
+    ready_->Wait(generation);
 }
 
-int MuxNode::CloseOutputFile() {
-    int ret = 0;
-    if (format_ctx_) {
-        if (format_ctx_->pb && !(format_ctx_->oformat->flags & AVFMT_NOFILE)) {
-            ret = avio_closep(&format_ctx_->pb);
+int MuxNode::WriteFrame(AVPacket* packet) {
+    return av_interleaved_write_frame(format_ctx_, packet);
+}
+
+int MuxNode::WriteTrailer() {
+    return av_write_trailer(format_ctx_);
+}
+
+int MuxNode::CloseFile() {
+    return avio_closep(&format_ctx_->pb);
+}
+
+void MuxNode::RecordFailure(std::string error) {
+    SPDLOG_ERROR("MuxNode: {} ('{}')", error, output_path_);
+    if (error_.empty()) error_ = std::move(error);
+}
+
+void MuxNode::CloseOutput() {
+    if (!format_ctx_) return;
+    if (format_ctx_->pb && !(format_ctx_->oformat->flags & AVFMT_NOFILE)) {
+        const int buffered_error = format_ctx_->pb->error;
+        const int ret = CloseFile();
+        if (ret < 0 || (options_.offline && buffered_error < 0)) {
+            RecordFailure("closing output failed: " + AvErrorString(ret < 0 ? ret : buffered_error));
         }
-        avformat_free_context(format_ctx_);
-        format_ctx_ = nullptr;
     }
-    header_written_ = false;
-    return ret;
+    avformat_free_context(format_ctx_);
+    format_ctx_ = nullptr;
+    for (auto& slot : slots_) slot.av_stream = nullptr;
 }
 
 bool MuxNode::AllSlotsAtEos() const {
@@ -248,63 +310,85 @@ bool MuxNode::AllSlotsAtEos() const {
     return true;
 }
 
-bool MuxNode::FillPendingSlots(PendingSlots& pending) {
+void MuxNode::FillPendingSlots(PendingSlots& pending) {
     for (size_t i = 0; i < slots_.size(); ++i) {
         if (pending[i] || slots_[i].eos) {
             continue;
         }
-        auto opt = slots_[i].port->Pull();
-        if (!opt) {
-            return false;  // Link aborted: not an end of stream.
-        }
+        auto opt = slots_[i].port->TryPull();
+        if (!opt) continue;  // Temporarily empty, never an implicit EOS.
         if (HasFlag(opt->flags(), BufferFlags::kEos)) {
             slots_[i].eos = true;
             continue;
         }
         pending[i] = std::move(opt);
     }
-    return true;
 }
 
-int MuxNode::PickNextSlot(const PendingSlots& pending) const {
+int MuxNode::PickNextSlot(const PendingSlots& pending, size_t first) const {
     int best = -1;
-    double best_pts = 0.0;
-    for (size_t i = 0; i < pending.size(); ++i) {
-        if (!pending[i]) {
-            continue;
-        }
-        double pts = pending[i]->timestamp().pts;
-        if (best < 0 || pts < best_pts) {
+    // Rotating the start index breaks ties and gives undated streams a turn.
+    for (size_t offset = 0; offset < pending.size(); ++offset) {
+        const size_t i = (first + offset) % pending.size();
+        if (pending[i] && (best < 0 || Earlier(*pending[i], *pending[best]))) {
             best = static_cast<int>(i);
-            best_pts = pts;
         }
     }
     return best;
 }
 
+void MuxNode::StreamSlot::UpdateMovDuration(AVPacket& packet, bool last) {
+    if (packet.pts == AV_NOPTS_VALUE || packet.dts == AV_NOPTS_VALUE) return;
+    if (!packets) {
+        decode_delay = av_sat_sub64(packet.pts, packet.dts);
+        presentation_end = AV_NOPTS_VALUE;
+    }
+    presentation_end = std::max(presentation_end, av_sat_add64(packet.pts, packet.duration));
+    if (!last || !decode_delay) return;
+
+    // MOV builds stts from DTS differences plus the final sample duration.
+    // With VFR, the reorder delay at the tail need not match the initial
+    // delay. Close the decode timeline at the intended presentation length.
+    const int64_t end = av_sat_sub64(presentation_end, decode_delay);
+    const int64_t duration = av_sat_sub64(end, packet.dts);
+    if (duration > 0) packet.duration = duration;
+}
+
 bool MuxNode::WriteSlotPacket(StreamSlot& slot, MediaBuffer& buf) {
     if (!buf.IsPacket() || !slot.av_stream) {
-        return true;
-    }
-    AVPacketPtr& pkt = buf.AsPacket();
-    pkt->stream_index = slot.av_stream->index;
-
-    Timestamp ts = buf.timestamp();
-    AVRational src_tb{ts.time_base.num, ts.time_base.den};
-    av_packet_rescale_ts(pkt.get(), src_tb, slot.av_stream->time_base);
-
-    int ret = av_interleaved_write_frame(format_ctx_, pkt.get());
-    if (ret < 0) {
-        const bool io_error = format_ctx_->pb && format_ctx_->pb->error < 0;
-        SPDLOG_ERROR("MuxNode: writing a packet failed{}: {}",
-                     io_error ? " (output not writable)" : ", packet dropped", AvErrorString(ret));
-        if (io_error) {
-            write_error_ = AvErrorString(ret);
+        if (options_.offline) {
+            RecordFailure(std::string("invalid mux input for ") + slot.Name());
             return false;
         }
         return true;
     }
+    AVPacketPtr& pkt = buf.AsPacket();
+    pkt->stream_index = slot.av_stream->index;
+    const bool has_media = pkt->data && pkt->size > 0;  // WriteFrame takes ownership.
 
+    Timestamp ts = buf.timestamp();
+    AVRational src_tb{ts.time_base.num, ts.time_base.den};
+    av_packet_rescale_ts(pkt.get(), src_tb, slot.av_stream->time_base);
+    if (options_.offline && slot.media_type == MediaType::kVideo &&
+        av_match_name(format_ctx_->oformat->name, "mp4,mov")) {
+        slot.UpdateMovDuration(*pkt.get(), HasFlag(buf.flags(), BufferFlags::kLastPacket));
+    }
+
+    const int ret = WriteFrame(pkt.get());
+    const int io_error = format_ctx_->pb ? format_ctx_->pb->error : 0;
+    if (ret < 0 || (options_.offline && io_error < 0)) {
+        const auto reason = AvErrorString(ret < 0 ? ret : io_error);
+        if (options_.offline || io_error < 0) {
+            RecordFailure(std::string("av_interleaved_write_frame failed for ") + slot.Name() +
+                          ": " + reason);
+            return false;
+        }
+        SPDLOG_ERROR("MuxNode: rejected {} packet dropped: {}", slot.Name(), reason);
+        return true;
+    }
+
+    if (!has_media) return true;
+    ++slot.packets;
     if (slot.primary && progress_hook_) {
         progress_hook_(ts.pts);
     }
@@ -312,59 +396,53 @@ bool MuxNode::WriteSlotPacket(StreamSlot& slot, MediaBuffer& buf) {
 }
 
 void MuxNode::DrainPending(PendingSlots& pending) {
-    for (size_t i = 0; i < slots_.size(); ++i) {
-        if (pending[i]) {
-            WriteSlotPacket(slots_[i], *pending[i]);
-            pending[i].reset();
-        }
+    for (int i = PickNextSlot(pending, 0); i >= 0; i = PickNextSlot(pending, 0)) {
+        WriteSlotPacket(slots_[i], *pending[i]);
+        pending[i].reset();
     }
 }
 
 void MuxNode::FinishOutput(MuxOutcome outcome, PendingSlots& pending) {
-    std::string error;
-    if (outcome == MuxOutcome::kFailed) {
-        error = "writing output failed: " + write_error_;  // No trailer on a broken file.
-    } else {
-        if (outcome == MuxOutcome::kAborted) {
-            DrainPending(pending);  // Keep what is already encoded (playable partial file).
-        }
-        const int ret = header_written_ ? av_write_trailer(format_ctx_) : 0;
-        if (ret < 0) {
-            error = "av_write_trailer failed: " + AvErrorString(ret);
+    if (outcome == MuxOutcome::kAborted) {
+        DrainPending(pending);  // Only the packets already pulled; don't drain the links.
+    } else if (outcome == MuxOutcome::kEos && options_.offline) {
+        for (const auto& slot : slots_) {
+            if (!slot.packets) {
+                RecordFailure(std::string("no media packets for ") + slot.Name() + " stream");
+            }
         }
     }
-    const int close_ret = CloseOutputFile();
-    if (error.empty() && close_ret < 0) {
-        error = "closing output failed: " + AvErrorString(close_ret);
+    if (outcome != MuxOutcome::kFailed) {
+        const int ret = WriteTrailer();
+        if (ret < 0) RecordFailure("av_write_trailer failed: " + AvErrorString(ret));
     }
-    if (!error.empty()) {
-        SPDLOG_ERROR("MuxNode: {}", error);
-    }
-    if (outcome == MuxOutcome::kAborted || !graph_) {
-        return;  // Cancelled or stopping: nobody waits for a verdict.
-    }
-    const auto type = error.empty() ? GraphMessageType::kEos : GraphMessageType::kError;
-    graph_->Bus().Post({type, this, graph_->SeekEpoch(), error});
+    CloseOutput();
+    if (outcome == MuxOutcome::kAborted || !graph_) return;
+    const auto type = Failed() ? GraphMessageType::kError : GraphMessageType::kEos;
+    graph_->Bus().Post({type, this, graph_->SeekEpoch(), error_});
 }
 
 MuxNode::MuxOutcome MuxNode::RunInterleave(PendingSlots& pending) {
-    while (running_.load(std::memory_order_relaxed)) {
-        if (!FillPendingSlots(pending)) {
-            return MuxOutcome::kAborted;
-        }
+    size_t first = 0;
+    for (;;) {
+        const auto before = ready_->Snapshot();
+        if (before.aborted) return MuxOutcome::kAborted;
+        FillPendingSlots(pending);
+        if (ready_->Snapshot().aborted) return MuxOutcome::kAborted;
         if (AllSlotsAtEos()) {
             return MuxOutcome::kEos;  // A slot with a pending packet is never at EOS.
         }
-        int best = PickNextSlot(pending);
+        const int best = PickNextSlot(pending, first);
         if (best < 0) {
+            WaitForInput(before.generation);
             continue;
         }
         if (!WriteSlotPacket(slots_[best], *pending[best])) {
             return MuxOutcome::kFailed;
         }
         pending[best].reset();
+        first = (best + 1) % slots_.size();
     }
-    return MuxOutcome::kAborted;
 }
 
 void MuxNode::MuxLoop() {

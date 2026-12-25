@@ -53,6 +53,45 @@ set(D "${OUT_DIR}")
 
 # Main clip: H.264 with B-frames + 44.1 kHz AAC.
 make_clip("${D}/h264_aac_25fps.mp4" 6 640x360 25 440 44100 2)
+run_ffmpeg(-i "${D}/h264_aac_25fps.mp4" -map 0:a -c copy "${D}/audio_only.m4a")
+run_ffmpeg(-i "${D}/h264_aac_25fps.mp4" -map 0:a -map 0:v -c copy "${D}/audio_first.mp4")
+# Retain the track header and SEI, but remove all coded slices. Setup can
+# succeed, so this exercises a runtime failure rather than a failed Start.
+run_ffmpeg(-i "${D}/h264_aac_25fps.mp4" -map 0:v -c copy
+  -bsf:v "filter_units=remove_types=1|5" "${D}/no_pictures.mp4")
+
+# Leave more than two packet queues of one stream on either side of the
+# shorter stream. Do not pad the gap with duplicated video frames.
+function(make_sparse_clip out video_start video_length audio_start audio_length)
+  run_ffmpeg(
+    -itsoffset ${video_start} -f lavfi -i "testsrc2=s=160x90:r=25:d=${video_length}"
+    -itsoffset ${audio_start} -f lavfi -i "sine=r=48000:d=${audio_length}"
+    -fps_mode passthrough -c:v libx264 -preset ultrafast -c:a aac "${D}/${out}.mp4"
+  )
+endfunction()
+make_sparse_clip(video_early 0 3 0 19)
+make_sparse_clip(video_late 16 3 0 19)
+make_sparse_clip(audio_early 0 30 0 2)
+make_sparse_clip(audio_late 0 30 28 2)
+
+# 120 frames at 60 Hz, then 30 frames at 15 Hz. Keep the original PTS.
+run_ffmpeg(
+  -f lavfi -i "testsrc2=s=160x90:r=60:d=4"
+  -vf "select='if(lt(t,2),1,not(mod(n,4)))',setsar=4/3"
+  -fps_mode vfr -c:v libx264 -preset ultrafast -bf 0 "${D}/variable_rate.mp4"
+)
+run_ffmpeg(-f lavfi -i "testsrc2=s=160x90:r=60:d=4"
+  -c:v libx264 -preset ultrafast -bf 0 "${D}/untimed.h264")
+
+# Remove samples without closing up the timeline. The second clip has a
+# deliberately huge timestamp gap but contains only one second of samples.
+run_ffmpeg(
+  -f lavfi -i "testsrc2=s=160x90:r=25:d=5" -f lavfi -i "sine=r=48000:d=5"
+  -af "aselect='not(between(t,1,2))'" -c:v libx264 -preset ultrafast -c:a aac "${D}/audio_gap.mp4"
+)
+run_ffmpeg(-f lavfi -i "sine=r=48000:d=1" -af "asetpts='PTS+gte(T,0.25)*36000/TB'"
+  -c:a pcm_s16le "${D}/large_audio_gap.mkv")
+
 # Long enough to cancel a transcode half-way.
 make_clip("${D}/long_30s.mp4" 30 640x360 25 440 44100 2)
 # Frames that last 0.5 s.

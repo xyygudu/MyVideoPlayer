@@ -57,7 +57,8 @@ class DecoderNode : public INode {
   public:
     /// `allow_hardware` false forces CPU decoding even when the graph has a
     /// GPU device that supports the codec (debug/compatibility switch).
-    explicit DecoderNode(bool allow_hardware = true);
+    /// `offline` preserves native frame timing for the transcode encoders.
+    explicit DecoderNode(bool allow_hardware = true, bool offline = false);
     ~DecoderNode() override;
 
     // --- INode interface ---
@@ -110,6 +111,9 @@ class DecoderNode : public INode {
 
     // Negotiation helpers (pure format reasoning)
     PixelFormat PickOutputPixelFormat(const AVCodec* codec) const;
+    Rational OutputTimeBase() const {
+        return offline_ ? Rational{time_base_.num, time_base_.den} : Rational{};
+    }
 
     /// FFmpeg get_format callback: picks the graph device's hardware format
     /// when the codec offers it (building a device-refined surface pool),
@@ -133,6 +137,7 @@ class DecoderNode : public INode {
     NodeState state_{NodeState::kIdle};
     std::string name_{"DecoderNode"};
     const bool allow_hardware_;
+    const bool offline_;
     // Written by Prepare() before the decode thread starts; read-only after.
     std::string codec_name_;
     bool hardware_active_{false};
@@ -146,6 +151,7 @@ class DecoderNode : public INode {
     MediaType media_type_{MediaType::kUnknown};
     AVRational time_base_{0, 1};
     Rational frame_rate_;
+    Rational sample_aspect_ratio_;
     // Graph-owned hardware device; only read on the decode thread after
     // Prepare, and by FFmpeg through GetFormat during codec open.
     gpu::GpuDevice* gpu_device_{nullptr};

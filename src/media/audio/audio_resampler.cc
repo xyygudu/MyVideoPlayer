@@ -16,13 +16,21 @@ namespace mvp {
 AudioResampler::AudioResampler(AVSampleFormat out_format, int out_rate,
                                const AVChannelLayout& out_layout, bool adjustable)
     : out_format_(out_format), out_rate_(out_rate), adjustable_(adjustable) {
-    av_channel_layout_copy(&out_layout_, &out_layout);
+    if (av_channel_layout_copy(&out_layout_, &out_layout) < 0) {
+        SPDLOG_ERROR("AudioResampler: cannot copy output channel layout");
+        out_layout_ = {};
+    }
 }
 
 AudioResampler::~AudioResampler() {
-    swr_free(&swr_);
+    Reset();
     av_channel_layout_uninit(&out_layout_);
+}
+
+void AudioResampler::Reset() {
+    swr_free(&swr_);
     av_channel_layout_uninit(&in_layout_);
+    has_input_ = false;
 }
 
 bool AudioResampler::SameInput(const AVFrame* in) const {
@@ -39,16 +47,19 @@ bool AudioResampler::EnsureConfigured(const AVFrame* in) {
     in_format_ = in->format;
     in_rate_ = in->sample_rate;
     av_channel_layout_uninit(&in_layout_);
-    av_channel_layout_copy(&in_layout_, &in->ch_layout);
     swr_free(&swr_);
+    if (out_layout_.nb_channels <= 0 || av_channel_layout_copy(&in_layout_, &in->ch_layout) < 0) {
+        SPDLOG_ERROR("AudioResampler: cannot configure channel layouts");
+        return false;
+    }
 
     AVChannelLayout layout{};
-    if (av_channel_layout_check(&in->ch_layout)) {
-        av_channel_layout_copy(&layout, &in->ch_layout);
-    } else {
+    const AVChannelLayout* input = &in_layout_;
+    if (!av_channel_layout_check(input)) {
         av_channel_layout_default(&layout, in->ch_layout.nb_channels);
+        input = &layout;
     }
-    int ret = swr_alloc_set_opts2(&swr_, &out_layout_, out_format_, out_rate_, &layout,
+    int ret = swr_alloc_set_opts2(&swr_, &out_layout_, out_format_, out_rate_, input,
                                   static_cast<AVSampleFormat>(in->format), in->sample_rate,
                                   0, nullptr);
     if (ret >= 0 && adjustable_) {

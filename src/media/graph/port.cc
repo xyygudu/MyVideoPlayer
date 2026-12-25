@@ -30,6 +30,12 @@ std::optional<MediaBuffer> InputPort::TryPull() {
     return std::nullopt;
 }
 
+bool InputPort::BindReadySignal(const std::shared_ptr<LinkReadySignal>& signal) {
+    if (!link_) return false;
+    link_->BindReadySignal(signal);
+    return true;
+}
+
 bool InputPort::Usable(const MediaBuffer& buf) const {
     const int epoch = CurrentEpoch();
     if (buf.serial() != epoch) {

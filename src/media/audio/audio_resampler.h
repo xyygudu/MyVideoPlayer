@@ -35,6 +35,11 @@ class AudioResampler {
     /// on failure; each new input configuration is reported only once.
     bool Convert(const AVFrame* in, AVFrame* out);
 
+    /// Offline encoding drains the old filter before a format change or
+    /// timestamp discontinuity, then starts a fresh filter for the new span.
+    bool SameInput(const AVFrame* in) const;
+    void Reset();
+
     /// Stretches (> 0) or compresses (< 0) the output by the fraction `ratio`
     /// for the next `out_samples` samples, like ffplay's synchronize_audio.
     void Adjust(double ratio, int out_samples);
@@ -44,7 +49,6 @@ class AudioResampler {
   private:
     /// Makes swr_ match `in`; false if that configuration cannot be built.
     bool EnsureConfigured(const AVFrame* in);
-    bool SameInput(const AVFrame* in) const;
 
     SwrContext* swr_{nullptr};
     AVSampleFormat out_format_;

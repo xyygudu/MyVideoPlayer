@@ -12,9 +12,9 @@ namespace mvp {
 
 /// How a transcode run ended.
 enum class TranscodeResult {
-    kSucceeded,  // Output fully written, finalized and closed
-    kCancelled,  // Cancel() was called; the partial output is finalized
-    kFailed,     // Setup failed or a runtime error occurred (see the log)
+    kSucceeded,  // Output fully written, finalized, closed and published
+    kCancelled,  // Stopped early; an existing destination is never replaced
+    kFailed,     // Includes setup, processing, finalization and publication errors
 };
 
 /// Offline transcode facade built on the graph architecture.
@@ -49,6 +49,9 @@ class MVP_CORE_EXPORT Transcoder {
     Transcoder& operator=(const Transcoder&) = delete;
 
     void SetInput(const std::string& url);
+    /// For ordinary local files, the destination must differ from the input
+    /// (including aliases). It is replaced only on success. A failed run or
+    /// destruction during a run discards the private, unfinished output.
     void SetOutput(const std::string& path, const TranscodeOptions& options);
 
     /// Builds the graph and starts full-speed processing. Returns false if
@@ -57,15 +60,18 @@ class MVP_CORE_EXPORT Transcoder {
     /// completion callback is invoked with kFailed before Start() returns.
     bool Start();
 
-    /// Stops the active run early and reports kCancelled on the calling
-    /// thread. No-op when no run is active.
+    /// Stops the active run on the calling thread. Reports kCancelled unless
+    /// processing or finalization failed (kFailed). A finalized partial file
+    /// with media is kept only at a new destination. No-op when inactive.
     void Cancel();
 
     using ProgressCallback = std::function<void(double percent)>;
     using CompletionCallback = std::function<void(TranscodeResult result)>;
 
-    /// Invoked with 0..100 after each muxed packet of the main stream, on the
-    /// internal muxer thread: keep it short and never block in it.
+    /// For known durations the muxer thread reports nondecreasing progress
+    /// (0..99). Only success reports 100, including for unknown durations:
+    /// the event thread sends it after publication and before completion.
+    /// Keep it short; do not block or call back into the transcoder here.
     void SetProgressCallback(ProgressCallback cb);
     /// Invoked exactly once per started run. When the run ends by itself it
     /// runs on an internal event thread; it may then destroy the Transcoder

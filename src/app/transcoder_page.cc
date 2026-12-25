@@ -1,14 +1,19 @@
 #include "transcoder_page.h"
 
+#include <filesystem>
+
 #include <QComboBox>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
@@ -249,21 +254,73 @@ void TranscoderPage::OnBrowseSource() {
     source_path_edit_->setText(path);
 
     QFileInfo info(path);
-    output_path_edit_->setText(info.absolutePath() + "/" + info.completeBaseName() +
-                               "_transcoded." + container_combo_->currentText());
+    SetOutputPath(info.dir().filePath(info.completeBaseName() + "_transcoded." +
+                                      container_combo_->currentText()));
     start_cancel_btn_->setEnabled(true);
 }
 
 void TranscoderPage::OnContainerChanged(int /*index*/) {
-    RefreshEncoderOptions();
+    QString path = output_path_edit_->text();
+    if (!path.isEmpty()) {
+        path.chop(QFileInfo(path).suffix().size());
+        path += container_combo_->currentText();
+    }
+    SetOutputPath(path);
 }
 
 void TranscoderPage::OnBrowseOutput() {
+    const QStringList filters = {"MP4 (*.mp4)", "MKV (*.mkv)"};
+    QString filter = filters.at(container_combo_->currentIndex());
+    // Native save dialogs may append the filter suffix even to an explicit
+    // extension. Keep the typed name and defer overwrite confirmation to Start.
     QString path = QFileDialog::getSaveFileName(
         this, QStringLiteral("\u9009\u62E9\u8F93\u51FA\u4F4D\u7F6E"), output_path_edit_->text(),
-        "MP4 (*.mp4);;MKV (*.mkv)");
+        filters.join(";;"), &filter,
+        QFileDialog::DontUseNativeDialog | QFileDialog::DontConfirmOverwrite);
     if (path.isEmpty()) return;
+    if (QFileInfo(path).suffix().isEmpty()) {
+        if (!path.endsWith('.')) path += '.';
+        path += container_combo_->itemText(filters.indexOf(filter));
+    }
+    SetOutputPath(path);
+}
+
+void TranscoderPage::SetOutputPath(const QString& path) {
+    if (!path.isEmpty()) {
+        const int index = container_combo_->findText(QFileInfo(path).suffix().toLower());
+        if (index < 0) {
+            QMessageBox::warning(this, QStringLiteral("不支持的输出格式"),
+                                 QStringLiteral("请选择 MP4 或 MKV 文件。"));
+            return;
+        }
+        const QSignalBlocker blocker(container_combo_);
+        container_combo_->setCurrentIndex(index);
+    }
     output_path_edit_->setText(path);
+    RefreshEncoderOptions();
+}
+
+bool TranscoderPage::ConfirmOutput(const QString& source, const QString& output) {
+    const auto target = QFileInfo(output).filesystemFilePath();
+    std::error_code error;
+    const bool exists = std::filesystem::exists(target, error);
+    if (source == output ||
+        (exists &&
+         std::filesystem::equivalent(QFileInfo(source).filesystemFilePath(), target, error))) {
+        QMessageBox::warning(this, QStringLiteral("输出文件冲突"),
+                             QStringLiteral("输入和输出不能是同一文件，请更换输出位置。"));
+        return false;
+    }
+    if (error) {
+        QMessageBox::warning(this, QStringLiteral("无法检查文件"),
+                             QStringLiteral("无法确认输入和输出是否为同一文件，请检查文件权限。"));
+        return false;
+    }
+    if (!exists) return true;
+    return QMessageBox::question(this, QStringLiteral("替换已有文件"),
+                                 QStringLiteral("目标文件已存在，是否替换？\n%1").arg(output),
+                                 QMessageBox::Yes | QMessageBox::No,
+                                 QMessageBox::No) == QMessageBox::Yes;
 }
 
 void TranscoderPage::OnQualityPresetChanged(int index) {
@@ -321,7 +378,7 @@ void TranscoderPage::RefreshEncoderOptions() {
     auto refresh_combo = [](QComboBox* combo, const std::vector<std::string>& codecs,
                             const std::string& default_codec) {
         QString previous = combo->currentText();
-        combo->blockSignals(true);
+        const QSignalBlocker blocker(combo);
         combo->clear();
         for (const std::string& name : codecs) {
             combo->addItem(QString::fromStdString(name));
@@ -333,7 +390,6 @@ void TranscoderPage::RefreshEncoderOptions() {
             int default_index = combo->findText(QString::fromStdString(default_codec));
             combo->setCurrentIndex(default_index >= 0 ? default_index : 0);
         }
-        combo->blockSignals(false);
     };
 
     refresh_combo(video_encoder_combo_, caps.video_codecs, caps.default_video_codec);
@@ -344,46 +400,58 @@ void TranscoderPage::SetRunningState(bool running) {
     running_ = running;
     start_cancel_btn_->setText(running ? QStringLiteral("\u53D6\u6D88")
                                        : QStringLiteral("\u5F00\u59CB\u8F6C\u7801"));
+    start_cancel_btn_->setEnabled(true);
     browse_source_btn_->setEnabled(!running);
     browse_output_btn_->setEnabled(!running);
+    container_combo_->setEnabled(!running);
+    video_encoder_combo_->setEnabled(!running);
+    audio_encoder_combo_->setEnabled(!running);
+    quality_preset_combo_->setEnabled(!running);
+    advanced_body_->setEnabled(!running);
 }
 
 void TranscoderPage::OnStartOrCancelClicked() {
     if (running_) {
+        start_cancel_btn_->setEnabled(false);
         transcoder_->Cancel();
         return;
     }
 
+    const QString source = source_path_edit_->text();
+    const QString output = output_path_edit_->text();
+    if (!ConfirmOutput(source, output)) return;
+
+    const quint64 run = ++run_id_;
     transcoder_ = std::make_unique<mvp::Transcoder>();
-    transcoder_->SetInput(source_path_edit_->text().toStdString());
-    transcoder_->SetOutput(output_path_edit_->text().toStdString(), BuildOptionsFromUi());
-
-    transcoder_->SetProgressCallback([this](double pct) {
-        QMetaObject::invokeMethod(this, [this, pct] { HandleProgress(pct); },
-                                  Qt::QueuedConnection);
+    transcoder_->SetInput(source.toStdString());
+    transcoder_->SetOutput(output.toStdString(), BuildOptionsFromUi());
+    transcoder_->SetProgressCallback([this, run](double pct) {
+        QMetaObject::invokeMethod(
+            this, [this, run, pct] { HandleProgress(run, pct); }, Qt::QueuedConnection);
     });
-    transcoder_->SetCompletionCallback([this](mvp::TranscodeResult result) {
-        QMetaObject::invokeMethod(this, [this, result] { HandleCompletion(result); },
-                                  Qt::QueuedConnection);
+    transcoder_->SetCompletionCallback([this, run](mvp::TranscodeResult result) {
+        QMetaObject::invokeMethod(
+            this, [this, run, result] { HandleCompletion(run, result); }, Qt::QueuedConnection);
     });
-
-    if (!transcoder_->Start()) {
-        status_label_->setText(
-            QStringLiteral("\u542F\u52A8\u5931\u8D25\uFF0C\u8BF7\u67E5\u770B\u65E5\u5FD7"));
-        SPDLOG_ERROR("TranscoderPage: Transcoder::Start failed");
-        return;
-    }
 
     progress_bar_->setValue(0);
     status_label_->setText(QStringLiteral("\u8F6C\u7801\u4E2D..."));
     SetRunningState(true);
+    // Failed Start and Cancel also post completion. Only that notification
+    // restores the controls, even when the callback was synchronous.
+    if (!transcoder_->Start()) {
+        start_cancel_btn_->setEnabled(false);
+        SPDLOG_ERROR("TranscoderPage: Transcoder::Start failed");
+    }
 }
 
-void TranscoderPage::HandleProgress(double percent) {
+void TranscoderPage::HandleProgress(quint64 run, double percent) {
+    if (!running_ || run != run_id_) return;
     progress_bar_->setValue(qRound(percent));
 }
 
-void TranscoderPage::HandleCompletion(mvp::TranscodeResult result) {
+void TranscoderPage::HandleCompletion(quint64 run, mvp::TranscodeResult result) {
+    if (!running_ || run != run_id_) return;
     SetRunningState(false);
     switch (result) {
         case mvp::TranscodeResult::kSucceeded:

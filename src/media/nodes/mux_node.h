@@ -1,7 +1,7 @@
 #ifndef MVP_NODES_MUX_NODE_H_
 #define MVP_NODES_MUX_NODE_H_
 
-#include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -15,6 +15,7 @@
 #include "graph/port.h"
 
 struct AVFormatContext;
+struct AVPacket;
 struct AVStream;
 
 namespace mvp::graph {
@@ -25,19 +26,23 @@ struct MuxOptions {
     /// recordings that cannot be repeated. MP4/MOV are written as fragments
     /// and turned into a regular file at the end; Matroska already survives.
     bool crash_safe{false};
+
+    /// Transcoding requires every selected stream to produce media at EOS
+    /// and treats even a muxer rejection with healthy IO as a hard error.
+    bool offline{false};
 };
 
 /// Sink node: multiplexes encoded packets into a file (kSink, kActive).
-/// Fan-in thread pulls from all input links and calls the FFmpeg muxer API
-/// single-threaded. Container inferred from output path extension; the
-/// negotiated global-header requirement is published onto input ports.
+/// One writer scans the available inputs in decode time order, retaining at
+/// most one packet per stream. It sleeps only when no input is ready.
+/// Container and global-header requirements come from the output extension.
 ///
-/// Outcomes, all decided and finished on the mux thread:
-/// - All inputs at EOS: trailer + file close, then kEos on the graph bus
-///   (kError instead if finalizing failed), so "complete" means on disk.
-/// - Output IO error: stop writing, close the file, post kError.
-/// - Links aborted (cancel/stop): write what is pending plus a best-effort
-///   trailer so the partial file stays playable; nothing is posted.
+/// - All inputs at EOS: write trailer and close before posting kEos. Any
+///   failure, including an empty offline track, posts kError instead.
+/// - Fatal write error: close and post kError. Recordings may still drop
+///   individual rejected packets when the output remains writable.
+/// - Link abort or Stop: finish pending packets and the trailer without a
+///   bus verdict. The owner checks Failed() after Stop before publishing.
 class MuxNode : public INode {
   public:
     explicit MuxNode(std::string output_path, bool has_video, bool has_audio, MuxOptions options = {});
@@ -72,6 +77,21 @@ class MuxNode : public INode {
         progress_hook_ = std::move(hook);
     }
 
+    /// Read only after Stop has joined the writer. HasPackets means at least
+    /// one stream wrote media, not that the file was successfully finalized.
+    bool HasPackets() const;
+    bool Failed() const { return !error_.empty(); }
+
+  protected:
+    // The only blocking input operation; the caller has scanned all links.
+    virtual void WaitForInput(uint64_t generation);
+
+    // FFmpeg ownership boundaries. Tests can reject an otherwise valid
+    // packet or force a failure after the real trailer/close operation.
+    virtual int WriteFrame(AVPacket* packet);
+    virtual int WriteTrailer();
+    virtual int CloseFile();
+
   private:
     struct StreamSlot {
         std::unique_ptr<InputPort> port;
@@ -79,14 +99,19 @@ class MuxNode : public INode {
         MediaType media_type{};
         bool eos{false};
         bool primary{false};  // video if present, else audio
+        uint64_t packets{0};
+        int64_t decode_delay{0};
+        int64_t presentation_end{AV_NOPTS_VALUE};
+
+        const char* Name() const { return media_type == MediaType::kVideo ? "video" : "audio"; }
+        void UpdateMovDuration(AVPacket& packet, bool last);
     };
     using PendingSlots = std::vector<std::optional<MediaBuffer>>;
     enum class MuxOutcome { kEos, kAborted, kFailed };
 
     void MuxLoop();
     void CloseOutput();
-    /// Closes the file and frees the muxer; returns the avio_closep result.
-    int CloseOutputFile();
+    void RecordFailure(std::string error);
 
     // Prepare helpers
     bool OpenOutput();
@@ -97,11 +122,9 @@ class MuxNode : public INode {
     void ResolveOutputRequirements();
     // MuxLoop helpers
     MuxOutcome RunInterleave(PendingSlots& pending);
-    /// False once an input link was aborted (the graph is stopping).
-    bool FillPendingSlots(PendingSlots& pending);
-    int PickNextSlot(const PendingSlots& pending) const;
-    /// False when the output became unwritable; a packet the muxer merely
-    /// rejects (e.g. bad timestamps) is logged and dropped.
+    void FillPendingSlots(PendingSlots& pending);
+    int PickNextSlot(const PendingSlots& pending, size_t first) const;
+    /// False on a fatal write error, also recorded for the abort path.
     bool WriteSlotPacket(StreamSlot& slot, MediaBuffer& buf);
     void DrainPending(PendingSlots& pending);
     void FinishOutput(MuxOutcome outcome, PendingSlots& pending);
@@ -114,14 +137,13 @@ class MuxNode : public INode {
 
     AVFormatContext* format_ctx_{nullptr};
     std::vector<StreamSlot> slots_;
-    bool header_written_{false};
-    std::string write_error_;  // Mux thread only: why the output failed
+    std::string error_;  // First failure, retained across Stop.
 
     MediaGraph* graph_{nullptr};
     std::function<void(double)> progress_hook_;
 
     std::thread mux_thread_;
-    std::atomic<bool> running_{false};
+    std::shared_ptr<LinkReadySignal> ready_;
 };
 
 }  // namespace mvp::graph

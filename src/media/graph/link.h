@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <optional>
 
@@ -73,6 +74,51 @@ class LinkCapacity {
     int max_count_;
 };
 
+/// One fan-in consumer, any number of input links. Take a snapshot BEFORE
+/// scanning the queues: a push between the scan and Wait() changes the
+/// generation, so that Wait() cannot sleep through it. Abort is permanent
+/// for this run; bind a new signal when reusing the links.
+class LinkReadySignal {
+  public:
+    struct State {
+        uint64_t generation{0};
+        bool aborted{false};
+    };
+
+    State Snapshot() const {
+        std::lock_guard lock(mutex_);
+        return state_;
+    }
+
+    void Wait(uint64_t generation) {
+        std::unique_lock lock(mutex_);
+        changed_.wait(lock, [&] { return state_.aborted || state_.generation != generation; });
+    }
+
+    void Abort() {
+        {
+            std::lock_guard lock(mutex_);
+            state_.aborted = true;
+        }
+        changed_.notify_all();
+    }
+
+  private:
+    friend class Link;
+
+    void Notify() {
+        {
+            std::lock_guard lock(mutex_);
+            ++state_.generation;
+        }
+        changed_.notify_one();
+    }
+
+    mutable std::mutex mutex_;
+    std::condition_variable changed_;
+    State state_;
+};
+
 /// Thread-safe bounded queue connecting two Active nodes.
 ///
 /// Enforces dual-dimension capacity (byte count + item count):
@@ -91,6 +137,18 @@ class Link {
 
     ~Link() { Abort(); }
 
+    /// Optional, bound before starting the consumer. A producer can outlive
+    /// the consumer; only an in-flight notification keeps the signal alive.
+    void BindReadySignal(const std::shared_ptr<LinkReadySignal>& signal) {
+        bool aborted;
+        {
+            std::lock_guard lock(mutex_);
+            ready_ = signal;
+            aborted = abort_;
+        }
+        if (signal && aborted) signal->Abort();
+    }
+
     /// Push a buffer into the link. Blocks if at capacity (byte or count).
     /// Does not stamp buf's serial — producer must set it beforehand.
     /// Returns false only if aborted.
@@ -105,8 +163,10 @@ class Link {
         total_bytes_ += LinkCapacity::ByteSize(buf);
         ++count_;
         queue_.push_back(std::move(buf));
+        auto ready = ready_.lock();
         lock.unlock();
         cond_pop_.notify_one();
+        if (ready) ready->Notify();
         return true;
     }
 
@@ -147,14 +207,17 @@ class Link {
     /// Signal all waiting threads to wake up and exit.
     /// Does NOT clear data.
     void Abort() {
+        std::shared_ptr<LinkReadySignal> ready;
         {
             // Under the mutex: a waiter between its predicate check and its
             // block would otherwise miss this notification and hang forever.
             std::lock_guard lock(mutex_);
             abort_ = true;
+            ready = ready_.lock();
         }
         cond_push_.notify_all();
         cond_pop_.notify_all();
+        if (ready) ready->Abort();
     }
 
     /// Reset to initial state (clear data, reset abort).
@@ -198,6 +261,7 @@ class Link {
     std::condition_variable cond_push_;
     std::condition_variable cond_pop_;
     std::deque<MediaBuffer> queue_;
+    std::weak_ptr<LinkReadySignal> ready_;
 };
 
 }  // namespace mvp::graph
