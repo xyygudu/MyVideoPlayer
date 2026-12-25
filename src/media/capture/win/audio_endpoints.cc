@@ -72,4 +72,12 @@ std::vector<AudioDeviceInfo> EnumerateAudioEndpoints(AudioDeviceKind kind) {
     return result;
 }
 
+// Reported once per role; the console role is the one WasapiSource opens.
+STDMETHODIMP DefaultEndpointListener::OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR /*device_id*/) {
+    if (flow == ToDataFlow(kind_) && role == eConsole) {
+        changed_.store(true, std::memory_order_release);
+    }
+    return S_OK;
+}
+
 }  // namespace mvp::capture::win

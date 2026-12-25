@@ -189,11 +189,10 @@ void RecordingController::OnStatsTick() {
 void RecordingController::OnCompleted(mvp::RecordResult result) {
     stats_timer_->stop();
     toolbar_->hide();
-    const bool succeeded = result == mvp::RecordResult::kSucceeded;
-    SPDLOG_INFO("UI: recording finished ({})", succeeded ? "succeeded" : "failed");
+    SPDLOG_INFO("UI: recording finished ({})", result == mvp::RecordResult::kFailed ? "failed" : "file complete");
     SetPhase(Phase::kIdle);
     SyncIdleOverlay();
-    emit Finished(QString::fromStdString(options_.output_path), succeeded);
+    emit Finished(QString::fromStdString(options_.output_path), result);
 }
 
 void RecordingController::SetPhase(Phase phase) {

@@ -2,7 +2,10 @@
 // device lists, the recorder graph and the files it writes (read back with
 // libavformat). Device-dependent cases skip when the device is missing.
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <future>
 #include <string>
@@ -11,6 +14,7 @@
 #include <gtest/gtest.h>
 
 extern "C" {
+#include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 }
 
@@ -53,6 +57,69 @@ StreamSummary Summarize(const std::string& path, AVMediaType type) {
     av_packet_free(&pkt);
     avformat_close_input(&ctx);
     return summary;
+}
+
+// Mean Y, Cb, Cr of the last frame of an 8-bit 4:2:0 recording.
+std::array<double, 3> LastFrameYuv(const std::string& path) {
+    std::array<double, 3> mean{-1, -1, -1};
+    AVFormatContext* ctx = nullptr;
+    if (avformat_open_input(&ctx, path.c_str(), nullptr, nullptr) < 0) return mean;
+    avformat_find_stream_info(ctx, nullptr);
+    const AVCodec* codec = nullptr;
+    const int index = av_find_best_stream(ctx, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
+    AVCodecContext* decoder = avcodec_alloc_context3(codec);
+    avcodec_parameters_to_context(decoder, ctx->streams[index]->codecpar);
+    avcodec_open2(decoder, codec, nullptr);
+    AVPacket* pkt = av_packet_alloc();
+    AVFrame* frame = av_frame_alloc();
+    for (bool more = true; more;) {
+        more = av_read_frame(ctx, pkt) >= 0;
+        if (more && pkt->stream_index != index) {
+            av_packet_unref(pkt);
+            continue;
+        }
+        avcodec_send_packet(decoder, more ? pkt : nullptr);
+        av_packet_unref(pkt);
+        while (avcodec_receive_frame(decoder, frame) >= 0) {
+            for (int plane = 0; plane < 3; ++plane) {
+                const int w = plane ? frame->width / 2 : frame->width;
+                const int h = plane ? frame->height / 2 : frame->height;
+                double sum = 0;
+                for (int y = 0; y < h; ++y) {
+                    for (int x = 0; x < w; ++x) sum += frame->data[plane][y * frame->linesize[plane] + x];
+                }
+                mean[plane] = sum / (static_cast<double>(w) * h);
+            }
+        }
+    }
+    av_frame_free(&frame);
+    av_packet_free(&pkt);
+    avcodec_free_context(&decoder);
+    avformat_close_input(&ctx);
+    return mean;
+}
+
+// The names of an MP4's top-level boxes, each followed by a space.
+std::string TopLevelBoxes(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    std::string names;
+    unsigned char head[8];
+    while (file.read(reinterpret_cast<char*>(head), 8)) {
+        const uint32_t size = head[0] << 24 | head[1] << 16 | head[2] << 8 | head[3];
+        names.append(reinterpret_cast<char*>(head) + 4, 4).append(" ");
+        if (size < 8) break;  // 64-bit or open-ended: not in these short files
+        file.seekg(size - 8, std::ios::cur);
+    }
+    return names;
+}
+
+// Limited-range BT.709, the way the recorder encodes and tags the screen.
+std::array<double, 3> ExpectedYuv(uint32_t rgb) {
+    const double r = (rgb >> 16 & 0xFF) / 255.0;
+    const double g = (rgb >> 8 & 0xFF) / 255.0;
+    const double b = (rgb & 0xFF) / 255.0;
+    const double y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return {16 + 219 * y, 128 + 224 * (b - y) / 1.8556, 128 + 224 * (r - y) / 1.5748};
 }
 
 // 640x360 at the top-left of the primary monitor, 30 fps, H.264 + AAC.
@@ -158,6 +225,73 @@ TEST(RecorderTest, RecordsARegionWithDesktopDuplication) {
     options.video.highlight_clicks = true;
     ASSERT_EQ(RecordFor(options, 2s), RecordResult::kSucceeded);
     ExpectTwoSecondsOfVideo(options.output_path);
+}
+
+// Whatever the display mode: 8-bit desktop duplication of an HDR desktop, for
+// one, turns mid-tones into white.
+class RecordedColorTest : public ::testing::TestWithParam<ScreenCaptureMethod> {};
+
+TEST_P(RecordedColorTest, MatchesTheScreen) {
+    for (const uint32_t rgb : {0x00C000u, 0xD0D0D0u, 0x4060A0u}) {
+        const test::SolidColorWindow window(0, 0, 640, 360, rgb);
+        RecordOptions options = RegionRecording(test::ScratchPath("record_color.mp4"));
+        options.video.method = GetParam();
+        options.video.capture_cursor = false;
+        options.video_encoder.crf = 12;
+        ASSERT_EQ(RecordFor(options, 500ms), RecordResult::kSucceeded);
+        const std::array<double, 3> recorded = LastFrameYuv(options.output_path);
+        const std::array<double, 3> expected = ExpectedYuv(rgb);
+        for (size_t c = 0; c < 3; ++c) {
+            EXPECT_NEAR(recorded[c], expected[c], 2.0) << std::hex << "color " << rgb << " component " << c;
+        }
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(Methods, RecordedColorTest,
+                         ::testing::Values(ScreenCaptureMethod::kAuto, ScreenCaptureMethod::kGdi));
+
+// A copy taken while recording is what a crash would leave behind.
+TEST(RecorderTest, AnMp4CutOffByACrashStillPlays) {
+    const RecordOptions options = RegionRecording(test::ScratchPath("record_crash.mp4"));
+    const std::string cut_off = test::ScratchPath("record_crash_copy.mp4");
+    Recorder recorder;
+    ASSERT_EQ(Record(recorder, options, [&] {
+                  std::this_thread::sleep_for(5500ms);
+                  std::filesystem::copy_file(options.output_path, cut_off);
+              }),
+              RecordResult::kSucceeded);
+    const StreamSummary partial = Summarize(cut_off, AVMEDIA_TYPE_VIDEO);
+    EXPECT_GE(partial.end_seconds, 3.0) << "at most the last 2 s fragment may be missing";
+
+    const StreamSummary complete = Summarize(options.output_path, AVMEDIA_TYPE_VIDEO);
+    EXPECT_NEAR(complete.end_seconds, 5.5, 0.5);
+    EXPECT_EQ(TopLevelBoxes(options.output_path), "ftyp free mdat moov ") << "finished: a regular MP4";
+}
+
+TEST(RecorderTest, StopsWithACompleteFileBeforeTheDiskIsFull) {
+    RecordOptions options = RegionRecording(test::ScratchPath("record_disk_full.mp4"));
+    const std::string ballast = test::ScratchPath("ballast.bin");
+    const auto free_now = [&] {
+        return static_cast<int64_t>(std::filesystem::space(std::filesystem::path(ballast).parent_path()).available);
+    };
+    constexpr int64_t kBallast = 256LL * 1024 * 1024;
+    options.min_free_bytes = free_now() - kBallast / 2;
+    std::promise<RecordResult> done;
+    Recorder recorder;
+    recorder.SetCompletionCallback([&done](RecordResult r) { done.set_value(r); });
+    ASSERT_TRUE(recorder.Start(options));
+    std::this_thread::sleep_for(500ms);
+    std::ofstream(ballast, std::ios::binary).put(0);
+    std::filesystem::resize_file(ballast, static_cast<uintmax_t>(kBallast));
+    std::future<RecordResult> result = done.get_future();
+    const bool finished = result.wait_for(10s) == std::future_status::ready;
+    std::filesystem::remove(ballast);
+    ASSERT_TRUE(finished) << "the recording ignored the shrinking disk";
+    EXPECT_EQ(result.get(), RecordResult::kDiskFull);
+    EXPECT_GT(Summarize(options.output_path, AVMEDIA_TYPE_VIDEO).packets, 0);
+
+    options.min_free_bytes = free_now() + (1LL << 40);
+    EXPECT_FALSE(recorder.Start(options)) << "there is not enough room to begin with";
 }
 
 TEST(RecorderTest, ReportsProgressWhileRecording) {

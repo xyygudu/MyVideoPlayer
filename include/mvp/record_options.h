@@ -60,6 +60,10 @@ struct RecordOptions {
     EncodeParams video_encoder;  // e.g. "libx264", "h264_nvenc" (see CaptureDevices::VideoEncoders)
     EncodeParams audio_encoder;  // e.g. codec_name "aac" and bitrate_bps; used when any audio is on
     std::string output_path;     // Container from the extension (.mp4, .mkv)
+    /// The recording does not start, or ends early with a complete file
+    /// (RecordResult::kDiskFull), when the output drive has less than this
+    /// left: a full disk would cut the file off in the middle.
+    int64_t min_free_bytes{200LL * 1024 * 1024};
 };
 
 }  // namespace mvp

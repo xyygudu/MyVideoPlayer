@@ -66,7 +66,7 @@ class RecorderPage : public QWidget {
     QString NextOutputPath() const;
     void OnPhaseChanged(RecordingController::Phase phase);
     void OnStats(const mvp::RecordingStats& stats);
-    void OnFinished(const QString& path, bool succeeded);
+    void OnFinished(const QString& path, mvp::RecordResult result);
     void ReportMissingSources();
     void SyncStagingOverlay();
     void RestoreMainWindow();

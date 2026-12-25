@@ -19,6 +19,7 @@ enum class RecorderState {
 
 enum class RecordResult {
     kSucceeded,  // The file is complete
+    kDiskFull,   // Stopped early because the disk was almost full; the file is complete
     kFailed,     // A device or the output failed (see the log); a partial file may remain
 };
 

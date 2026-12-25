@@ -19,6 +19,14 @@ struct AVStream;
 
 namespace mvp::graph {
 
+/// How MuxNode writes its file.
+struct MuxOptions {
+    /// Keep the file playable if the process dies or the disk fills up, for
+    /// recordings that cannot be repeated. MP4/MOV are written as fragments
+    /// and turned into a regular file at the end; Matroska already survives.
+    bool crash_safe{false};
+};
+
 /// Sink node: multiplexes encoded packets into a file (kSink, kActive).
 /// Fan-in thread pulls from all input links and calls the FFmpeg muxer API
 /// single-threaded. Container inferred from output path extension; the
@@ -32,7 +40,7 @@ namespace mvp::graph {
 ///   trailer so the partial file stays playable; nothing is posted.
 class MuxNode : public INode {
   public:
-    explicit MuxNode(std::string output_path, bool has_video, bool has_audio);
+    explicit MuxNode(std::string output_path, bool has_video, bool has_audio, MuxOptions options = {});
     ~MuxNode() override;
 
     // --- INode interface ---
@@ -83,6 +91,7 @@ class MuxNode : public INode {
     // Prepare helpers
     bool OpenOutput();
     bool CreateStreams();
+    bool WriteHeader();
 
     // Container probe (av_guess_format, no allocation).
     void ResolveOutputRequirements();
@@ -100,6 +109,7 @@ class MuxNode : public INode {
 
     NodeState state_{NodeState::kIdle};
     std::string output_path_;
+    const MuxOptions options_;
     bool needs_global_header_{false};
 
     AVFormatContext* format_ctx_{nullptr};

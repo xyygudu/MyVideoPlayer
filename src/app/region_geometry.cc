@@ -9,6 +9,7 @@ constexpr int kCornerExtraReach = 6;   // Logical px past `margin` for corner gr
 constexpr int kMidHitHalfSpan = 7;     // Logical px -> 14 px hit width on midpoints
 constexpr int kBarGap = 6;             // Logical px between frame and companion bar
 constexpr int kScreenEdgePadding = 4;  // Logical px inset from screen work area edges
+constexpr int kEdgeReach = 3;          // Physical px: logical cursor positions round on scaled screens
 
 bool ContainsPoint(const IntRect& rect, IntPoint pt) {
     return pt.x >= rect.x && pt.x < rect.x + rect.width &&
@@ -162,6 +163,34 @@ mvp::DesktopRect ClampResize(const mvp::DesktopRect& start, HitZone zone, int dx
     if (AdjustsTop(zone)) top = std::clamp(top + dy, monitor.y, bottom - eff_min_h);
     if (AdjustsBottom(zone)) bottom = std::clamp(bottom + dy, top + eff_min_h, monitor.y + monitor.height);
     return {left, top, right - left, bottom - top};
+}
+
+mvp::DesktopRect SnapToReachedEdges(mvp::DesktopRect rect, HitZone zone, IntPoint cursor,
+                                    const mvp::DesktopRect& monitor) {
+    const int monitor_right = monitor.x + monitor.width;
+    const int monitor_bottom = monitor.y + monitor.height;
+    const bool at_left = cursor.x < monitor.x + kEdgeReach;
+    const bool at_top = cursor.y < monitor.y + kEdgeReach;
+    const bool at_right = cursor.x >= monitor_right - kEdgeReach;
+    const bool at_bottom = cursor.y >= monitor_bottom - kEdgeReach;
+    if (zone == HitZone::kMove) {
+        if (at_left) rect.x = monitor.x;
+        if (at_top) rect.y = monitor.y;
+        if (at_right) rect.x = monitor_right - rect.width;
+        if (at_bottom) rect.y = monitor_bottom - rect.height;
+        return rect;
+    }
+    if (at_left && AdjustsLeft(zone)) {
+        rect.width += rect.x - monitor.x;
+        rect.x = monitor.x;
+    }
+    if (at_top && AdjustsTop(zone)) {
+        rect.height += rect.y - monitor.y;
+        rect.y = monitor.y;
+    }
+    if (at_right && AdjustsRight(zone)) rect.width = monitor_right - rect.x;
+    if (at_bottom && AdjustsBottom(zone)) rect.height = monitor_bottom - rect.y;
+    return rect;
 }
 
 IntPoint ComputeControlBarPosition(const IntRect& inner_rect, int frame_margin,

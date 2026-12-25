@@ -18,6 +18,7 @@ using region_geometry::HitZone;
 using region_geometry::IntPoint;
 using region_geometry::IntRect;
 using region_geometry::kInteractiveMargin;
+using region_geometry::SnapToReachedEdges;
 
 bool Overlaps(const IntRect& a, const IntRect& b) {
     return a.x < b.x + b.width && a.x + a.width > b.x &&
@@ -113,6 +114,29 @@ TEST(RegionGeometryTest, MonitorClampingRecoversUnpluggedAndNegativeScreens) {
     EXPECT_EQ(recovered->y, 200);
     EXPECT_EQ(recovered->width, 800);
     EXPECT_EQ(recovered->height, 600);
+}
+
+// The grab point lies outside the region, so without snapping the region
+// would stop short of the edge by that distance.
+TEST(RegionGeometryTest, DragsReachTheMonitorEdgesTheCursorStopsAt) {
+    const mvp::DesktopRect monitor{-1280, 0, 1280, 720};
+    const mvp::DesktopRect moved = SnapToReachedEdges({-900, 5, 400, 300}, HitZone::kMove, {-700, 0}, monitor);
+    EXPECT_EQ(moved.x, -900);
+    EXPECT_EQ(moved.y, 0);
+    EXPECT_EQ(moved.height, 300);
+
+    const mvp::DesktopRect grown =
+        SnapToReachedEdges({-900, 100, 896, 616}, HitZone::kBottomRight, {-1, 719}, monitor);
+    EXPECT_EQ(grown.x, -900);
+    EXPECT_EQ(grown.y, 100);
+    EXPECT_EQ(grown.width, 900);
+    EXPECT_EQ(grown.height, 620);
+
+    // A side the drag does not move stays put even with the cursor at its edge.
+    const mvp::DesktopRect top_only = SnapToReachedEdges({-900, 5, 400, 300}, HitZone::kTop, {-1, 0}, monitor);
+    EXPECT_EQ(top_only.y, 0);
+    EXPECT_EQ(top_only.height, 305);
+    EXPECT_EQ(top_only.width, 400);
 }
 
 TEST(RegionGeometryTest, ControlBarFlipsAboveBelowAndInsideScreenEdges) {

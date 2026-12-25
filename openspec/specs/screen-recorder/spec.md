@@ -4,7 +4,9 @@
 Defines the `mvp::Recorder` and `mvp::CameraPreview` facades: how a
 recording graph is built, degraded when optional devices fail, paused,
 finished and reported.
+
 ## Requirements
+
 ### Requirement: Recorder 构建录屏图
 `mvp::Recorder::Start(RecordOptions)` SHALL 建立图：`ScreenCaptureNode`（启用摄像头时经 `VideoCompositorNode` 与 `CameraCaptureNode` 合成）→ 视频 `EncoderNode` → `MuxNode` 视频输入；启用系统声音或麦克风时，各自的 `AudioCaptureNode` → `AudioMixerNode` → 音频 `EncoderNode` → `MuxNode` 音频输入。容器由输出文件扩展名决定。图 Open/Negotiate/Prepare/Start 全部成功后 SHALL 返回 true 并进入 `kRecording`；任一步失败 SHALL 返回 false、状态保持 `kIdle`、不调用完成回调。录制中再次 `Start()` SHALL 被拒绝。
 
@@ -34,7 +36,7 @@ Recorder SHALL 只采用 `video_encoder` 的编码器名与 `crf`：码率控制
 - **THEN** 文件约 2 秒
 
 ### Requirement: Recorder 停止与完成回调
-`Stop()` SHALL 立即返回并进入 `kStopping`：广播 `kEndOfStream`，各源推 EOS，编码器冲刷，MuxNode 写尾后经总线上报 kEos，此时完成回调以 `kSucceeded` 调用一次并回到 `kIdle`。任何节点上报 kError，或停止后 15 秒仍未完成，SHALL 以 `kFailed` 完成（MuxNode 中止时仍写尾，已编码的内容可播放）。完成回调 SHALL 在内部线程调用，可在回调中销毁 Recorder 或开始新录制。析构 SHALL 中止录制且不调用回调。
+`Stop()` SHALL 立即返回并进入 `kStopping`：广播 `kEndOfStream`，各源推 EOS，编码器冲刷，MuxNode 写尾后经总线上报 kEos，此时完成回调以 `kSucceeded`（因磁盘空间不足提前停止时为 `kDiskFull`）调用一次并回到 `kIdle`。任何节点上报 kError，或停止后 15 秒仍未完成，SHALL 以 `kFailed` 完成（MuxNode 中止时仍写尾，已编码的内容可播放）。完成回调 SHALL 在内部线程调用，可在回调中销毁 Recorder 或开始新录制。析构 SHALL 中止录制且不调用回调。
 
 #### Scenario: 正常停止
 - **WHEN** 录制中调用 `Stop()`
@@ -54,3 +56,9 @@ Recorder SHALL 只采用 `video_encoder` 的编码器名与 `crf`：码率控制
 - **WHEN** 页面显示且启用了摄像头叠加
 - **THEN** 预览区显示摄像头实时画面；开始录制前预览停止以释放摄像头
 
+### Requirement: Recorder 磁盘空间保护
+Recorder SHALL 以防损坏方式写文件（`MuxOptions::crash_safe`）。输出所在磁盘可用空间低于 `RecordOptions::min_free_bytes`（默认 200 MB）时 `Start()` SHALL 返回 false；录制中 SHALL 每秒检查一次，低于该值时 SHALL 按 `Stop()` 的流程结束，得到完整文件并以 `RecordResult::kDiskFull` 完成。
+
+#### Scenario: 录制中磁盘将满
+- **WHEN** 录制期间其他程序占用空间，使可用空间低于 `min_free_bytes`
+- **THEN** 录制自动结束，回调收到 `kDiskFull`，文件可正常播放

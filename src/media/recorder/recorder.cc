@@ -36,6 +36,7 @@ constexpr int kMixDepth = 16;
 constexpr auto kEventPoll = std::chrono::milliseconds(250);
 // Draining encoders and finalizing the file takes well under a second.
 constexpr auto kStopTimeout = std::chrono::seconds(15);
+constexpr auto kDiskCheckInterval = std::chrono::seconds(1);
 
 // Real-time speed presets, OBS's defaults for these encoders. Empty keeps
 // the encoder's default (AMF's is already real-time).
@@ -56,7 +57,23 @@ EncodeParams RealtimeVideoParams(EncodeParams params, int frame_rate) {
 }
 
 const char* ResultName(RecordResult result) {
-    return result == RecordResult::kSucceeded ? "succeeded" : "failed";
+    switch (result) {
+        case RecordResult::kSucceeded:
+            return "succeeded";
+        case RecordResult::kDiskFull:
+            return "stopped early: the disk is almost full";
+        case RecordResult::kFailed:
+            return "failed";
+    }
+    return "?";
+}
+
+// Unknown (e.g. a path without a folder on some network drives) counts as enough.
+bool HasFreeSpace(const std::string& output_path, int64_t min_free_bytes) {
+    std::error_code error;
+    const auto folder = std::filesystem::absolute(std::filesystem::u8path(output_path), error).parent_path();
+    const auto space = std::filesystem::space(folder, error);
+    return error || static_cast<int64_t>(space.available) >= min_free_bytes;
 }
 
 }  // namespace
@@ -112,7 +129,10 @@ class Recorder::Impl {
     void FreezeElapsed();  // Caller holds mutex_
     void StartEventThread();
     void StopEventThread();
+    void EventLoop(graph::MessageBus* bus, const graph::INode* mux);
     bool StopTimedOut();
+    /// Event thread: ends the recording gracefully before the disk is full.
+    void StopWhenDiskIsFull();
     /// Ends the recording once: the first caller stops the graph and reports.
     void Complete(RecordResult result);
 
@@ -123,6 +143,9 @@ class Recorder::Impl {
     std::atomic<RecorderState> state_{RecorderState::kIdle};
     std::atomic<double> final_elapsed_{-1.0};  // Running time at stop; < 0 while recording
     std::thread event_thread_;
+    // Event thread only while it runs; reset by Start() before it does.
+    bool disk_full_{false};
+    std::chrono::steady_clock::time_point next_disk_check_;
 
     std::mutex mutex_;
     bool completed_{true};  // Guarded by mutex_; true while not recording
@@ -152,12 +175,18 @@ bool Recorder::Impl::Start(const RecordOptions& options) {
     }
     StopEventThread();  // The previous recording's thread, already done.
     graph_.reset();
+    if (!HasFreeSpace(options.output_path, options.min_free_bytes)) {
+        SPDLOG_ERROR("Recorder: not enough disk space for '{}'", options.output_path);
+        return false;
+    }
     if (!OpenGraph(options) || !graph_->Start()) {
         SPDLOG_ERROR("Recorder: cannot start recording to '{}'", options.output_path);
         graph_.reset();
         return false;
     }
     final_elapsed_ = -1.0;
+    disk_full_ = false;
+    next_disk_check_ = std::chrono::steady_clock::now() + kDiskCheckInterval;
     {
         std::lock_guard lock(mutex_);
         completed_ = false;
@@ -209,7 +238,7 @@ void Recorder::Impl::BuildGraph(const RecordOptions& options) {
     graph_ = std::make_unique<graph::MediaGraph>();
     nodes_ = {};
     const bool has_audio = options.system_audio.enabled || options.microphone.enabled;
-    nodes_.mux = Add<graph::MuxNode>(options.output_path, true, has_audio);
+    nodes_.mux = Add<graph::MuxNode>(options.output_path, true, has_audio, graph::MuxOptions{true});
 
     graph::OutputPort* video = AddVideoSource(options);
     AddEncoder(video, RealtimeVideoParams(options.video_encoder, options.video.frame_rate), kVideoDepth,
@@ -326,35 +355,49 @@ void Recorder::Impl::SetVolume(AudioSourceKind source, float volume) {
 }
 
 void Recorder::Impl::StartEventThread() {
-    graph::MessageBus* bus = &graph_->Bus();
-    const graph::INode* mux = nodes_.mux;
-    event_thread_ = std::thread([this, bus, mux] {
-        for (;;) {
-            const std::optional<graph::GraphMessage> msg = bus->WaitFor(kEventPoll);
-            if (!msg) {
-                if (bus->IsShutDown()) {
-                    return;
-                }
-                if (StopTimedOut()) {
-                    SPDLOG_ERROR("Recorder: the recording did not finish in time, aborting it");
-                    Complete(RecordResult::kFailed);
-                    return;  // *this may be gone: the callback can destroy it.
-                }
-                continue;
+    event_thread_ = std::thread(&Impl::EventLoop, this, &graph_->Bus(), nodes_.mux);
+}
+
+// Returns right after Complete(): its callback can destroy *this.
+void Recorder::Impl::EventLoop(graph::MessageBus* bus, const graph::INode* mux) {
+    for (;;) {
+        const std::optional<graph::GraphMessage> msg = bus->WaitFor(kEventPoll);
+        if (!msg) {
+            if (bus->IsShutDown()) {
+                return;
             }
-            if (msg->type == graph::GraphMessageType::kError) {
-                SPDLOG_ERROR("Recorder: {} reported: {}", msg->source ? msg->source->Name() : "graph", msg->detail);
+            if (StopTimedOut()) {
+                SPDLOG_ERROR("Recorder: the recording did not finish in time, aborting it");
                 Complete(RecordResult::kFailed);
                 return;
             }
-            if (msg->type == graph::GraphMessageType::kEos && msg->source == mux) {
-                Complete(RecordResult::kSucceeded);
-                return;
-            }
+            StopWhenDiskIsFull();
+            continue;
         }
-    });
+        if (msg->type == graph::GraphMessageType::kError) {
+            SPDLOG_ERROR("Recorder: {} reported: {}", msg->source ? msg->source->Name() : "graph", msg->detail);
+            Complete(RecordResult::kFailed);
+            return;
+        }
+        if (msg->type == graph::GraphMessageType::kEos && msg->source == mux) {
+            Complete(disk_full_ ? RecordResult::kDiskFull : RecordResult::kSucceeded);
+            return;
+        }
+    }
 }
 
+void Recorder::Impl::StopWhenDiskIsFull() {
+    const auto now = std::chrono::steady_clock::now();
+    if (disk_full_ || now < next_disk_check_) {
+        return;
+    }
+    next_disk_check_ = now + kDiskCheckInterval;
+    if (!HasFreeSpace(options_.output_path, options_.min_free_bytes)) {
+        SPDLOG_WARN("Recorder: less than {} MB of disk space left, stopping", options_.min_free_bytes >> 20);
+        disk_full_ = true;
+        Stop();
+    }
+}
 void Recorder::Impl::StopEventThread() {
     if (!event_thread_.joinable()) {
         return;

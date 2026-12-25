@@ -44,18 +44,26 @@ class WasapiSource : public AudioSource {
     int Channels() const override { return channels_; }
     int SampleFormat() const override { return format_; }
     std::string Description() const override;
-    bool Read(const PacketSink& sink) override;
+    ReadStatus Read(const PacketSink& sink) override;
 
   private:
     bool OpenDevice();
+    bool OpenDefaultDevice(IMMDeviceEnumerator* enumerator);
+    void StopListening();
     bool StartClient();
     bool ReadFormat(const WAVEFORMATEX* format);
     bool FillFrame(const BYTE* data, UINT32 frames, DWORD flags, AVFrame* frame) const;
     bool Failed(const char* what, HRESULT hr);
+    /// How a read ends when the device failed.
+    ReadStatus Lost() const { return DefaultChanged() ? ReadStatus::kDefaultChanged : ReadStatus::kLost; }
+    bool DefaultChanged() const { return listener_ && listener_->Changed(); }
 
     const AudioDeviceKind kind_;
     const std::string device_id_;
     std::unique_ptr<win::ScopedCom> com_;
+    // Default device only: tells when Windows moves on to another one.
+    ComPtr<IMMDeviceEnumerator> enumerator_;
+    ComPtr<win::DefaultEndpointListener> listener_;
     ComPtr<IMMDevice> device_;
     ComPtr<IAudioClient> client_;
     ComPtr<IAudioCaptureClient> capture_;
@@ -88,14 +96,34 @@ bool WasapiSource::OpenDevice() {
                                   IID_PPV_ARGS(&enumerator));
     if (FAILED(hr)) return Failed("creating the device enumerator", hr);
     if (device_id_.empty()) {
-        const EDataFlow flow = kind_ == AudioDeviceKind::kOutput ? eRender : eCapture;
-        hr = enumerator->GetDefaultAudioEndpoint(flow, eConsole, &device_);
+        if (!OpenDefaultDevice(enumerator.Get())) return false;
     } else {
         hr = enumerator->GetDevice(win::ToWide(device_id_).c_str(), &device_);
+        if (FAILED(hr)) return Failed("finding the device", hr);
     }
-    if (FAILED(hr)) return Failed("finding the device", hr);
     name_ = win::EndpointName(device_.Get());
     return true;
+}
+
+bool WasapiSource::OpenDefaultDevice(IMMDeviceEnumerator* enumerator) {
+    // Listening starts before asking, so no change slips in between.
+    auto listener = Microsoft::WRL::Make<win::DefaultEndpointListener>(kind_);
+    HRESULT hr = listener ? enumerator->RegisterEndpointNotificationCallback(listener.Get()) : E_OUTOFMEMORY;
+    if (SUCCEEDED(hr)) {
+        enumerator_ = enumerator;
+        listener_ = std::move(listener);
+    } else {
+        SPDLOG_WARN("WasapiSource: changes of the default device go unnoticed ({})", win::HresultString(hr));
+    }
+    const EDataFlow flow = kind_ == AudioDeviceKind::kOutput ? eRender : eCapture;
+    hr = enumerator->GetDefaultAudioEndpoint(flow, eConsole, &device_);
+    return SUCCEEDED(hr) || Failed("finding the default device", hr);
+}
+
+void WasapiSource::StopListening() {
+    if (listener_) enumerator_->UnregisterEndpointNotificationCallback(listener_.Get());
+    listener_.Reset();
+    enumerator_.Reset();
 }
 
 bool WasapiSource::StartClient() {
@@ -146,6 +174,7 @@ void WasapiSource::Close() {
     capture_.Reset();
     client_.Reset();
     device_.Reset();
+    StopListening();
     com_.reset();
 }
 
@@ -156,18 +185,24 @@ std::string WasapiSource::Description() const {
            std::to_string(channels_) + " ch, " + (format ? format : "?");
 }
 
-bool WasapiSource::Read(const PacketSink& sink) {
+AudioSource::ReadStatus WasapiSource::Read(const PacketSink& sink) {
     for (;;) {
         UINT32 pending = 0;
         HRESULT hr = capture_->GetNextPacketSize(&pending);
-        if (FAILED(hr)) return Failed("polling the stream", hr);
-        if (pending == 0) return true;
+        if (FAILED(hr)) {
+            Failed("polling the stream", hr);
+            return Lost();
+        }
+        if (pending == 0) return DefaultChanged() ? ReadStatus::kDefaultChanged : ReadStatus::kOk;
         BYTE* data = nullptr;
         UINT32 frames = 0;
         DWORD flags = 0;
         UINT64 qpc_position = 0;
         hr = capture_->GetBuffer(&data, &frames, &flags, nullptr, &qpc_position);
-        if (FAILED(hr)) return Failed("reading a packet", hr);
+        if (FAILED(hr)) {
+            Failed("reading a packet", hr);
+            return Lost();
+        }
         if (frames > 0) {
             AVFramePtr frame;
             // The device timestamps its first sample on the QPC timeline.

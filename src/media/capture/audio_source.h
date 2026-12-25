@@ -19,6 +19,12 @@ class AudioSource {
   public:
     using PacketSink = std::function<void(AVFrame* frame, double age_seconds)>;
 
+    enum class ReadStatus {
+        kOk,
+        kDefaultChanged,  // Windows has a new default device: Close() and Open() to follow it
+        kLost,            // The device is gone (unplugged, disabled): try Open() again later
+    };
+
     virtual ~AudioSource() = default;
 
     virtual bool Open() = 0;
@@ -29,11 +35,11 @@ class AudioSource {
     virtual int SampleFormat() const = 0;
     virtual std::string Description() const = 0;
     /// Hands every packet the device has buffered to `sink`, with how long
-    /// ago its first sample was captured. Returns false once the device is
-    /// gone (unplugged, disabled): Close() it and try Open() again later.
-    virtual bool Read(const PacketSink& sink) = 0;
+    /// ago its first sample was captured.
+    virtual ReadStatus Read(const PacketSink& sink) = 0;
 };
 
+/// An empty `device_id` captures the default device, whichever that is.
 std::unique_ptr<AudioSource> CreateAudioSource(AudioDeviceKind kind, const std::string& device_id);
 
 }  // namespace mvp::capture

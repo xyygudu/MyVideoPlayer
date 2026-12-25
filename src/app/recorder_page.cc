@@ -21,6 +21,7 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStandardPaths>
+#include <QStorageInfo>
 #include <QThread>
 #include <QVBoxLayout>
 
@@ -445,6 +446,13 @@ bool RecorderPage::BuildOptions(mvp::RecordOptions* options, QString* problem) c
         *problem = QStringLiteral("\u65E0\u6CD5\u521B\u5EFA\u8F93\u51FA\u6587\u4EF6\u5939");
         return false;
     }
+    const qint64 free_bytes = QStorageInfo(folder_edit_->text()).bytesAvailable();
+    if (free_bytes >= 0 && free_bytes < options->min_free_bytes) {
+        // 磁盘空间不足（剩余 %1），请更换保存位置
+        *problem = QStringLiteral("\u78C1\u76D8\u7A7A\u95F4\u4E0D\u8DB3\uFF08\u5269\u4F59 %1\uFF09\uFF0C"
+                                  "\u8BF7\u66F4\u6362\u4FDD\u5B58\u4F4D\u7F6E").arg(shared_ui::FormatBytes(free_bytes));
+        return false;
+    }
     options->output_path = NextOutputPath().toStdString();
     return true;
 }
@@ -497,14 +505,18 @@ void RecorderPage::OnStats(const mvp::RecordingStats& stats) {
     status_label_->setText(text);
 }
 
-void RecorderPage::OnFinished(const QString& path, bool succeeded) {
+void RecorderPage::OnFinished(const QString& path, mvp::RecordResult result) {
     system_row_->ResetLevel();
     mic_row_->ResetLevel();
     RestoreMainWindow();
     const QFileInfo file(path);
     const QString native = QDir::toNativeSeparators(path);
-    if (succeeded) {
+    if (result == mvp::RecordResult::kSucceeded) {
         status_label_->setText(QStringLiteral("\u5DF2\u4FDD\u5B58\uFF1A%1").arg(native));  // 已保存：
+    } else if (result == mvp::RecordResult::kDiskFull) {
+        // 磁盘空间不足，已提前停止并保存：
+        status_label_->setText(QStringLiteral("\u78C1\u76D8\u7A7A\u95F4\u4E0D\u8DB3\uFF0C\u5DF2\u63D0\u524D"
+                                              "\u505C\u6B62\u5E76\u4FDD\u5B58\uFF1A%1").arg(native));
     } else if (file.exists() && file.size() > 0) {
         // 录制中断，已保存部分内容：
         status_label_->setText(QStringLiteral("\u5F55\u5236\u4E2D\u65AD\uFF0C\u5DF2\u4FDD\u5B58\u90E8\u5206\u5185\u5BB9"

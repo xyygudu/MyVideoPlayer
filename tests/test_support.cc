@@ -134,4 +134,29 @@ HiddenWindow::~HiddenWindow() {
     }
 }
 
+// A static control paints itself with the brush its parent returns; painting
+// once after showing is enough, the desktop compositor keeps the picture.
+SolidColorWindow::SolidColorWindow(int x, int y, int width, int height, uint32_t rgb) {
+    const DPI_AWARENESS_CONTEXT previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    HWND hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, x, y,
+                                width, height, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    UpdateWindow(hwnd);
+    HBRUSH brush = CreateSolidBrush(RGB(rgb >> 16 & 0xFF, rgb >> 8 & 0xFF, rgb & 0xFF));
+    HDC dc = GetDC(hwnd);
+    const RECT area{0, 0, width, height};
+    FillRect(dc, &area, brush);
+    ReleaseDC(hwnd, dc);
+    GdiFlush();
+    hwnd_ = hwnd;
+    brush_ = brush;
+    SetThreadDpiAwarenessContext(previous);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));  // Until it is on screen
+}
+
+SolidColorWindow::~SolidColorWindow() {
+    DestroyWindow(static_cast<HWND>(hwnd_));
+    DeleteObject(static_cast<HBRUSH>(brush_));
+}
+
 }  // namespace mvp::test

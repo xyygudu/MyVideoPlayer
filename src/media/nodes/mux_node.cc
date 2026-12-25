@@ -6,6 +6,8 @@
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/avstring.h>
+#include <libavutil/dict.h>
 }
 #include <spdlog/spdlog.h>
 
@@ -14,8 +16,8 @@ extern "C" {
 
 namespace mvp::graph {
 
-MuxNode::MuxNode(std::string output_path, bool has_video, bool has_audio)
-    : output_path_(std::move(output_path)) {
+MuxNode::MuxNode(std::string output_path, bool has_video, bool has_audio, MuxOptions options)
+    : output_path_(std::move(output_path)), options_(options) {
     if (has_video) {
         StreamSlot slot;
         slot.port = std::make_unique<InputPort>(this);
@@ -119,7 +121,21 @@ bool MuxNode::OpenOutput() {
             return false;
         }
     }
-    int wh_ret = avformat_write_header(format_ctx_, nullptr);
+    return WriteHeader();
+}
+
+bool MuxNode::WriteHeader() {
+    AVDictionary* format_options = nullptr;
+    if (options_.crash_safe) {
+        format_ctx_->flags |= AVFMT_FLAG_FLUSH_PACKETS;  // Nothing lingers in this process's buffers
+    }
+    if (options_.crash_safe && av_match_name(format_ctx_->oformat->name, "mp4,mov")) {
+        // One fragment per GOP, so a crash costs at most the last one. The
+        // trailer rewrites the file as a regular MP4 (OBS's "hybrid MP4").
+        av_dict_set(&format_options, "movflags", "+hybrid_fragmented+frag_keyframe", 0);
+    }
+    const int wh_ret = avformat_write_header(format_ctx_, &format_options);
+    av_dict_free(&format_options);
     if (wh_ret < 0) {
         char errbuf[AV_ERROR_MAX_STRING_SIZE] = {0};
         av_strerror(wh_ret, errbuf, sizeof(errbuf));

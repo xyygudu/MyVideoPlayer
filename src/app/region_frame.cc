@@ -243,7 +243,9 @@ void RegionFrame::ApplyMove(const QPoint& global_pos) {
     const int grab_y = std::clamp(drag_anchor_phys_.y, -kInteractiveMargin * 4, target_h);
     const mvp::DesktopRect candidate{cursor_phys.x - grab_x, cursor_phys.y - grab_y,
                                      target_w, target_h};
-    const mvp::DesktopRect next = region_geometry::ClampToMonitor(candidate, screen->monitor.bounds);
+    const mvp::DesktopRect& bounds = screen->monitor.bounds;
+    const mvp::DesktopRect next = region_geometry::SnapToReachedEdges(
+        region_geometry::ClampToMonitor(candidate, bounds), HitZone::kMove, cursor_phys, bounds);
     if (!SameRect(next, area_)) {
         ShowAround(next);
         emit RegionEdited(next);
@@ -257,8 +259,10 @@ void RegionFrame::ApplyResize(const QPoint& global_pos) {
     const IntPoint cursor_phys = PhysicalCursorOn(*drag_screen_, global_pos);
     const int dx = cursor_phys.x - drag_anchor_phys_.x;
     const int dy = cursor_phys.y - drag_anchor_phys_.y;
-    const mvp::DesktopRect next = region_geometry::ClampResize(
-        drag_start_area_, active_zone_, dx, dy, drag_screen_->monitor.bounds);
+    const mvp::DesktopRect& bounds = drag_screen_->monitor.bounds;
+    const mvp::DesktopRect next = region_geometry::SnapToReachedEdges(
+        region_geometry::ClampResize(drag_start_area_, active_zone_, dx, dy, bounds), active_zone_, cursor_phys,
+        bounds);
     if (!SameRect(next, area_)) {
         ShowAround(next);
         emit RegionEdited(next);

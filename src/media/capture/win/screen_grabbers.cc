@@ -5,6 +5,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include "capture/win/display_color.h"
 #include "video/pixel_ops.h"
 
 namespace mvp::capture::win {
@@ -114,6 +115,11 @@ bool DxgiGrabber::CreateDevice() {
 
 DxgiGrabber::DuplicateResult DxgiGrabber::Duplicate() {
     duplication_.Reset();
+    if (QueryDisplayColor(monitor_.id).hdr) {
+        // An 8-bit duplicate of an HDR desktop is clipped; GDI gets correct colors.
+        SPDLOG_INFO("DxgiGrabber: {} is in HDR mode", monitor_.id);
+        return DuplicateResult::kUnsupported;
+    }
     const HRESULT hr = output_->DuplicateOutput(device_.Get(), &duplication_);
     if (FAILED(hr)) {
         // Access denied while the secure desktop (UAC, lock screen) is up: retry later.

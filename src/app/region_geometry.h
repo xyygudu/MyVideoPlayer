@@ -68,6 +68,12 @@ std::optional<mvp::DesktopRect> ClampToMonitors(mvp::DesktopRect rect,
 mvp::DesktopRect ClampResize(const mvp::DesktopRect& start, HitZone zone, int dx, int dy,
                              const mvp::DesktopRect& monitor, int min_size = kMinRegionSize);
 
+/// Drags start on the band outside the region, so a cursor stopped by the
+/// screen edge leaves a gap the region could never close. Pulls the sides
+/// that `zone` moves onto each edge of `monitor` the cursor has reached.
+mvp::DesktopRect SnapToReachedEdges(mvp::DesktopRect rect, HitZone zone, IntPoint cursor,
+                                    const mvp::DesktopRect& monitor);
+
 /// Three-tier edge-avoiding position (global logical coordinates) for the
 /// companion control bar: above top-left -> below bottom-left -> inside top-left,
 /// horizontally clamped within `screen_available`.

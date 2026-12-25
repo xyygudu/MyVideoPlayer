@@ -61,8 +61,7 @@ class RecordingController : public QObject {
   signals:
     void PhaseChanged(RecordingController::Phase phase);
     void StatsUpdated(const mvp::RecordingStats& stats);
-    /// The recording ended; `succeeded` is false when it failed (see the log).
-    void Finished(const QString& path, bool succeeded);
+    void Finished(const QString& path, mvp::RecordResult result);
     void StartFailed();
     void StagingRegionEdited(const mvp::DesktopRect& area);
     void ReselectRequested();

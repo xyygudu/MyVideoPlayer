@@ -2,6 +2,7 @@
 #define MVP_TESTS_TEST_SUPPORT_H_
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <string>
 
@@ -50,6 +51,21 @@ class HiddenWindow {
 
   private:
     void* hwnd_{nullptr};
+};
+
+/// A borderless topmost window filled with one color, for tests that record
+/// the screen. Placed in physical pixels; it does not take the focus.
+class SolidColorWindow {
+  public:
+    SolidColorWindow(int x, int y, int width, int height, uint32_t rgb);
+    ~SolidColorWindow();
+
+    SolidColorWindow(const SolidColorWindow&) = delete;
+    SolidColorWindow& operator=(const SolidColorWindow&) = delete;
+
+  private:
+    void* hwnd_{nullptr};
+    void* brush_{nullptr};
 };
 
 }  // namespace mvp::test
