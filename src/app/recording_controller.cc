@@ -180,7 +180,9 @@ void RecordingController::OnStatsTick() {
     toolbar_->SetElapsed(stats.elapsed_seconds);
     if (presentation_.outline && presentation_.follow_window != 0) {
         if (const auto bounds = mvp::CaptureDevices::WindowBounds(presentation_.follow_window)) {
-            frame_->ShowAround({bounds->x, bounds->y, presentation_.area.width, presentation_.area.height});
+            frame_->ShowAround(*bounds);
+        } else {
+            frame_->hide();  // Minimized or closed
         }
     }
     emit StatsUpdated(stats);

@@ -66,8 +66,12 @@ class SolidColorWindow {
     /// WindowInfo::id of this window.
     uint64_t id() const { return reinterpret_cast<uint64_t>(hwnd_); }
     void MoveTo(int x, int y);
+    void Resize(int width, int height);
+    void Minimize();
 
   private:
+    void Fill();
+
     void* hwnd_{nullptr};
     void* brush_{nullptr};
 };

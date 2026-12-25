@@ -2,6 +2,8 @@
 
 #include "capture/win/win_util.h"  // First: configures <windows.h>
 
+#include <algorithm>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <utility>
@@ -10,7 +12,7 @@
 
 #include "capture/win/capture_target.h"
 #include "capture/win/cursor.h"
-#include "capture/win/desktop_duplicator.h"
+#include "capture/win/picture_source.h"
 #include "capture/win/screen_grabbers.h"
 #include "gpu/d3d11_render.h"
 #include "gpu/gpu_device.h"
@@ -30,28 +32,39 @@ struct ComposeConstants {  // Mirrors cbuffer ComposeConstants (desktop_compose_
     float halo_alpha{0.0f};
     float halo_color[3]{};
     float sdr_white{0.0f};
+    float picture_origin[2]{};
+    float picture_size[2]{};
+    float picture_scale{1.0f};
+    float padding[3]{};
 };
-static_assert(sizeof(ComposeConstants) == 48, "cbuffer layout");
+static_assert(sizeof(ComposeConstants) == 80, "cbuffer layout");
 
-/// A texture shaders read, filled by copies.
-struct SourceTexture {
-    ComPtr<ID3D11Texture2D> texture;
-    ComPtr<ID3D11ShaderResourceView> view;
-
-    bool Create(ID3D11Device* device, int width, int height, DXGI_FORMAT format, const D3D11_SUBRESOURCE_DATA* data);
+/// How a picture of any size fits into the frame: pixel by pixel when there is
+/// room, scaled down otherwise, and centered. Never scaled up.
+struct Placement {
+    float scale{1.0f};  // Picture pixels per frame pixel
+    int x{0};
+    int y{0};
 };
 
-bool SourceTexture::Create(ID3D11Device* device, int width, int height, DXGI_FORMAT format,
-                           const D3D11_SUBRESOURCE_DATA* data) {
-    D3D11_TEXTURE2D_DESC desc{};
-    desc.Width = static_cast<UINT>(width);
-    desc.Height = static_cast<UINT>(height);
-    desc.MipLevels = desc.ArraySize = 1;
-    desc.Format = format;
-    desc.SampleDesc.Count = 1;
-    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    return SUCCEEDED(device->CreateTexture2D(&desc, data, texture.ReleaseAndGetAddressOf())) &&
-           SUCCEEDED(device->CreateShaderResourceView(texture.Get(), nullptr, view.ReleaseAndGetAddressOf()));
+Placement FitPicture(const SourceTexture& picture, int width, int height) {
+    Placement place;
+    // The frame drops a last odd row and column: cut them off, do not scale.
+    if (picture.width() > width + 1 || picture.height() > height + 1) {
+        place.scale = std::max(static_cast<float>(picture.width()) / width,
+                               static_cast<float>(picture.height()) / height);
+    }
+    place.x = std::max(0, (width - static_cast<int>(std::lround(picture.width() / place.scale))) / 2);
+    place.y = std::max(0, (height - static_cast<int>(std::lround(picture.height() / place.scale))) / 2);
+    return place;
+}
+
+/// Whether the cursor points at `window` or something it owns (a menu).
+bool PointsAt(HWND window) {
+    POINT cursor{};
+    if (!GetCursorPos(&cursor)) return false;
+    const HWND under = WindowFromPoint(cursor);
+    return GetAncestor(under, GA_ROOT) == window || GetAncestor(under, GA_ROOTOWNER) == window;
 }
 
 /// A cursor shape as GDI draws it on black and on white, from which the
@@ -63,8 +76,8 @@ class CursorTextures {
 
     int width() const { return width_; }
     int height() const { return height_; }
-    ID3D11ShaderResourceView* on_black() const { return on_black_.view.Get(); }
-    ID3D11ShaderResourceView* on_white() const { return on_white_.view.Get(); }
+    ID3D11ShaderResourceView* on_black() const { return on_black_.view(); }
+    ID3D11ShaderResourceView* on_white() const { return on_white_.view(); }
 
   private:
     bool ReadSize(HCURSOR cursor);
@@ -111,7 +124,7 @@ bool CursorTextures::Render(ID3D11Device* device, HCURSOR cursor, int background
     DrawIconEx(canvas.dc(), 0, 0, cursor, 0, 0, 0, nullptr, DI_NORMAL);
     GdiFlush();
     const D3D11_SUBRESOURCE_DATA data{canvas.bits(), static_cast<UINT>(canvas.stride()), 0};
-    return out->Create(device, width_, height_, DXGI_FORMAT_B8G8R8X8_UNORM, &data);
+    return out->CreateFrom(device, width_, height_, DXGI_FORMAT_B8G8R8X8_UNORM, &data);
 }
 
 class GpuScreenSource : public ScreenSource {
@@ -129,13 +142,10 @@ class GpuScreenSource : public ScreenSource {
     bool Grab(MediaFrame* frame) override;
 
   private:
-    /// Brings desktop_ up to date.
-    void UpdateDesktop();
-    bool UpdateByDuplication();
-    void UpdateByGdi();
-    /// Makes desktop_ hold textures of `format`.
-    bool PrepareDesktop(DXGI_FORMAT format);
-    ComposeConstants DescribePicture(bool with_cursor);
+    std::unique_ptr<PictureSource> CreatePictureSource() const;
+    void UpdatePicture();
+    ComposeConstants DescribeFrame(bool with_cursor);
+    void DescribeCursor(const Placement& place, ComposeConstants* constants);
     bool Compose(const AVFrame* target, const ComposeConstants& constants);
 
     const VideoCaptureOptions options_;
@@ -145,14 +155,7 @@ class GpuScreenSource : public ScreenSource {
     std::optional<ScopedTimerResolution> timer_;
     CaptureTarget target_;
 
-    std::optional<DesktopDuplicator> duplicator_;  // Empty: GDI
-    GdiGrabber gdi_;
-    DesktopCanvas canvas_;  // GDI only
-    SourceTexture desktop_;  // The latest image of the area
-    DXGI_FORMAT desktop_format_{DXGI_FORMAT_UNKNOWN};
-    bool has_image_{false};
-    float sdr_white_{0.0f};  // Of desktop_; 0: 8-bit sRGB
-
+    std::unique_ptr<PictureSource> pictures_;
     CursorReader cursor_reader_;
     CursorTextures cursor_;
     std::unique_ptr<gpu::d3d11::FullscreenPass> compose_;
@@ -171,19 +174,24 @@ bool GpuScreenSource::Open() {
     if (!frames_ || !compose_) {
         return false;
     }
-    if (target_.Monitor()) {
-        duplicator_.emplace(hwctx_->device, target_.Monitor()->id, /*accepts_hdr=*/true);
-        if (!duplicator_->Start()) duplicator_.reset();
-    }
+    pictures_ = CreatePictureSource();
     return true;
 }
 
+std::unique_ptr<PictureSource> GpuScreenSource::CreatePictureSource() const {
+    std::unique_ptr<PictureSource> source;
+    // In window mode, a method chosen by the user means the area of the screen.
+    if (target_.Window() && options_.method == ScreenCaptureMethod::kAuto) {
+        source = CreateWindowSource(hwctx_, target_);
+    } else if (target_.Monitor()) {
+        source = CreateDuplicationSource(hwctx_, target_);
+    }
+    return source ? std::move(source) : CreateGdiSource(hwctx_);
+}
+
 void GpuScreenSource::Close() {
-    duplicator_.reset();
-    canvas_.Release();
-    desktop_ = {};
-    desktop_format_ = DXGI_FORMAT_UNKNOWN;
-    has_image_ = false;
+    pictures_.reset();
+    cursor_ = {};
     compose_.reset();
     frames_.reset();
     timer_.reset();
@@ -191,99 +199,74 @@ void GpuScreenSource::Close() {
 }
 
 std::string GpuScreenSource::Description() const {
-    const bool hdr = duplicator_ && duplicator_->Color().hdr;
-    return std::string(duplicator_ ? "DXGI desktop duplication" : "GDI") + (hdr ? " (HDR)" : "") + " on the GPU, " +
-           target_.Description();
+    return (pictures_ ? pictures_->Name() : std::string("nothing")) + " on the GPU, " + target_.Description();
 }
 
-void GpuScreenSource::UpdateDesktop() {
-    if (duplicator_ && !UpdateByDuplication()) {
-        SPDLOG_WARN("ScreenSource: desktop duplication stopped working, switching to GDI");
-        duplicator_.reset();
+void GpuScreenSource::UpdatePicture() {
+    if (!pictures_->Update(target_)) {
+        SPDLOG_WARN("ScreenSource: {} stopped working, switching to GDI", pictures_->Name());
+        pictures_ = CreateGdiSource(hwctx_);
+        pictures_->Update(target_);
     }
-    if (!duplicator_) {
-        UpdateByGdi();
-    }
-}
-
-bool GpuScreenSource::UpdateByDuplication() {
-    return duplicator_->Acquire([this](ID3D11Texture2D* image, const D3D11_TEXTURE2D_DESC& desc) {
-        if (!PrepareDesktop(desc.Format)) return;
-        const DisplayColor& color = duplicator_->Color();
-        sdr_white_ = color.hdr ? color.sdr_white : 0.0f;
-        const gpu::d3d11::ContextLock lock(hwctx_);
-        has_image_ |= CopyDesktopArea(hwctx_->device_context, image, desc, target_.Monitor()->bounds, target_.Rect(),
-                                      desktop_.texture.Get());
-    });
-}
-
-void GpuScreenSource::UpdateByGdi() {
-    if (canvas_.width() == 0 && !canvas_.Create(Width(), Height())) return;
-    if (!PrepareDesktop(DXGI_FORMAT_B8G8R8A8_UNORM)) return;
-    gdi_.Grab(target_.Rect(), &canvas_);
-    GdiFlush();
-    sdr_white_ = 0.0f;
-    has_image_ = true;
-    const gpu::d3d11::ContextLock lock(hwctx_);
-    hwctx_->device_context->UpdateSubresource(desktop_.texture.Get(), 0, nullptr, canvas_.bits(),
-                                              static_cast<UINT>(canvas_.stride()), 0);
-}
-
-bool GpuScreenSource::PrepareDesktop(DXGI_FORMAT format) {
-    if (desktop_format_ == format) {
-        return true;
-    }
-    has_image_ = false;
-    desktop_format_ = DXGI_FORMAT_UNKNOWN;
-    if (!desktop_.Create(hwctx_->device, Width(), Height(), format, nullptr)) {
-        SPDLOG_ERROR("ScreenSource: cannot create a {}x{} texture", Width(), Height());
-        return false;
-    }
-    desktop_format_ = format;
-    return true;
 }
 
 bool GpuScreenSource::Grab(MediaFrame* frame) {
     *frame = MediaFrame();
     const bool present = target_.Follow();
     if (present) {
-        UpdateDesktop();
+        UpdatePicture();
     }
     AVFramePtr target;
-    if (!has_image_ || av_hwframe_get_buffer(frames_.get(), target.get(), 0) < 0) {
+    if (!pictures_->Latest().valid || av_hwframe_get_buffer(frames_.get(), target.get(), 0) < 0) {
         return true;
     }
-    if (!Compose(target.get(), DescribePicture(present && options_.capture_cursor))) {
+    if (!Compose(target.get(), DescribeFrame(present && options_.capture_cursor))) {
         return false;
     }
     *frame = MediaFrame(target.get());
     return true;
 }
 
-ComposeConstants GpuScreenSource::DescribePicture(bool with_cursor) {
+ComposeConstants GpuScreenSource::DescribeFrame(bool with_cursor) {
+    const Picture& picture = pictures_->Latest();
+    const Placement place = FitPicture(picture.image, Width(), Height());
     ComposeConstants constants;
-    constants.sdr_white = sdr_white_;
-    const auto cursor =
-        with_cursor ? cursor_reader_.Read(target_.Rect(), options_.highlight_clicks) : std::nullopt;
-    if (!cursor) {
-        return constants;
-    }
-    if (cursor_.Update(hwctx_->device, cursor->shape)) {
-        constants.cursor_origin[0] = cursor->origin.x;
-        constants.cursor_origin[1] = cursor->origin.y;
-        constants.cursor_size[0] = cursor_.width();
-        constants.cursor_size[1] = cursor_.height();
-    }
-    if (cursor->halo) {
-        constants.halo_center[0] = cursor->position.x;
-        constants.halo_center[1] = cursor->position.y;
-        constants.halo_radius = static_cast<float>(cursor->halo->radius);
-        constants.halo_alpha = cursor->halo->alpha;
-        for (int c = 0; c < 3; ++c) {
-            constants.halo_color[c] = static_cast<float>(cursor->halo->rgb >> (16 - 8 * c) & 0xFF) / 255.0f;
-        }
+    constants.sdr_white = picture.sdr_white;
+    constants.picture_origin[0] = static_cast<float>(place.x);
+    constants.picture_origin[1] = static_cast<float>(place.y);
+    constants.picture_size[0] = static_cast<float>(picture.image.width());
+    constants.picture_size[1] = static_cast<float>(picture.image.height());
+    constants.picture_scale = place.scale;
+    // A cursor over another window that covers this one is not part of it.
+    if (with_cursor && (!pictures_->ShowsWindowOnly() || PointsAt(target_.Window()))) {
+        DescribeCursor(place, &constants);
     }
     return constants;
+}
+
+void GpuScreenSource::DescribeCursor(const Placement& place, ComposeConstants* constants) {
+    const auto cursor = cursor_reader_.Read(target_.Rect(), options_.highlight_clicks);
+    if (!cursor) {
+        return;
+    }
+    // Follows the picture, at its own size.
+    const int x = place.x + static_cast<int>(std::lround(cursor->position.x / place.scale));
+    const int y = place.y + static_cast<int>(std::lround(cursor->position.y / place.scale));
+    if (cursor_.Update(hwctx_->device, cursor->shape)) {
+        constants->cursor_origin[0] = x - (cursor->position.x - cursor->origin.x);
+        constants->cursor_origin[1] = y - (cursor->position.y - cursor->origin.y);
+        constants->cursor_size[0] = cursor_.width();
+        constants->cursor_size[1] = cursor_.height();
+    }
+    if (cursor->halo) {
+        constants->halo_center[0] = x;
+        constants->halo_center[1] = y;
+        constants->halo_radius = static_cast<float>(cursor->halo->radius);
+        constants->halo_alpha = cursor->halo->alpha;
+        for (int c = 0; c < 3; ++c) {
+            constants->halo_color[c] = static_cast<float>(cursor->halo->rgb >> (16 - 8 * c) & 0xFF) / 255.0f;
+        }
+    }
 }
 
 bool GpuScreenSource::Compose(const AVFrame* target, const ComposeConstants& constants) {
@@ -297,7 +280,7 @@ bool GpuScreenSource::Compose(const AVFrame* target, const ComposeConstants& con
     }
     const gpu::d3d11::ContextLock lock(hwctx_);
     compose_->Draw(hwctx_->device_context, view.Get(), static_cast<UINT>(Width()), static_cast<UINT>(Height()),
-                   {desktop_.view.Get(), cursor_.on_black(), cursor_.on_white()}, &constants);
+                   {pictures_->Latest().image.view(), cursor_.on_black(), cursor_.on_white()}, &constants);
     return true;
 }
 

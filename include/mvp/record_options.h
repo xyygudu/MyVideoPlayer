@@ -14,11 +14,15 @@ namespace mvp {
 enum class CaptureMode {
     kMonitor,  // A whole monitor
     kRegion,   // A rectangle of the desktop
-    kWindow,   // A window's area, following it when it moves (size fixed at start)
+    /// A window by itself, whatever covers it; the video keeps the size the
+    /// window has at the start. Its menus and dialogs are windows of their own
+    /// and left out. With another method than kAuto, or where Windows cannot
+    /// do that (before Windows 10 2004): the area of the screen it is on.
+    kWindow,
 };
 
 enum class ScreenCaptureMethod {
-    kAuto,                // Desktop duplication when possible, else GDI
+    kAuto,                // The best for the mode: window capture or desktop duplication, else GDI
     kDesktopDuplication,  // DXGI: fast, one monitor at a time
     kGdi,                 // BitBlt: slower, works everywhere
 };

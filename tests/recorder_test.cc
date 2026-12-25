@@ -8,6 +8,7 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -283,26 +284,76 @@ INSTANTIATE_TEST_SUITE_P(
                       PicturePath{"GdiX264", ScreenCaptureMethod::kGdi, false, "libx264"}),
     [](const auto& info) { return std::string(info.param.name); });
 
-// Window mode follows the window: whatever it moves over stays out of the picture.
-TEST(RecorderTest, FollowsAMovingWindow) {
-    test::SolidColorWindow window(0, 0, 320, 240, 0x4060A0);
-    RecordOptions options = RegionRecording(test::ScratchPath("record_window.mp4"));
-    options.video.mode = CaptureMode::kWindow;
-    options.video.window_id = window.id();
-    options.video.capture_cursor = false;
-    options.video_encoder.crf = 12;
-    Recorder recorder;
-    ASSERT_EQ(Record(recorder, options, [&] {
-                  std::this_thread::sleep_for(400ms);
-                  window.MoveTo(500, 300);
-                  std::this_thread::sleep_for(600ms);
-              }),
-              RecordResult::kSucceeded);
-    const std::vector<Yuv> frames = FramesYuv(options.output_path);
-    ASSERT_GT(frames.size(), 15u);
-    for (const Yuv& frame : {frames.front(), frames.back()}) {
-        for (size_t c = 0; c < 3; ++c) EXPECT_NEAR(frame[c], ExpectedYuv(0x4060A0)[c], 2.0);
+// Window mode, with a script acting on the window in the middle of the recording.
+class WindowRecordingTest : public ::testing::Test {
+  protected:
+    static constexpr uint32_t kColor = 0x4060A0;
+
+    void RecordWindow(ScreenCaptureMethod method, const std::function<void()>& script) {
+        RecordOptions options = RegionRecording(test::ScratchPath("record_window.mp4"));
+        options.video.mode = CaptureMode::kWindow;
+        options.video.window_id = window_.id();
+        options.video.method = method;
+        options.video.capture_cursor = false;
+        options.video_encoder.crf = 12;
+        Recorder recorder;
+        ASSERT_EQ(Record(recorder, options, [&] {
+                      std::this_thread::sleep_for(400ms);
+                      script();
+                      std::this_thread::sleep_for(600ms);
+                  }),
+                  RecordResult::kSucceeded);
+        on_gpu_ = recorder.Sources().gpu_processing;
+        frames_ = FramesYuv(options.output_path);
+        ASSERT_GT(frames_.size(), 15u);
+        const SourceInfo info = SourceProbe::Probe(options.output_path);
+        ASSERT_EQ(info.video_streams.size(), 1u);
+        EXPECT_EQ(info.video_streams[0].width, 320);
+        EXPECT_EQ(info.video_streams[0].height, 240);
     }
+
+    // `share` of the frame shows the window, the rest is black.
+    static void ExpectWindow(const Yuv& frame, double share = 1.0) {
+        for (size_t c = 0; c < 3; ++c) {
+            EXPECT_NEAR(frame[c], share * ExpectedYuv(kColor)[c] + (1 - share) * ExpectedYuv(0)[c], 2.0) << c;
+        }
+    }
+
+    test::SolidColorWindow window_{40, 40, 320, 240, kColor};
+    std::vector<Yuv> frames_;
+    bool on_gpu_{false};
+};
+
+TEST_F(WindowRecordingTest, FollowsTheWindow) {
+    for (ScreenCaptureMethod method : {ScreenCaptureMethod::kAuto, ScreenCaptureMethod::kGdi}) {
+        window_.MoveTo(40, 40);
+        RecordWindow(method, [&] { window_.MoveTo(500, 300); });
+        ExpectWindow(frames_.front());
+        ExpectWindow(frames_.back());
+    }
+}
+
+TEST_F(WindowRecordingTest, IgnoresWindowsThatCoverIt) {
+    std::optional<test::SolidColorWindow> cover;
+    RecordWindow(ScreenCaptureMethod::kAuto, [&] { cover.emplace(0, 0, 500, 400, 0xFFFFFF); });
+    if (!on_gpu_) GTEST_SKIP() << "no GPU to capture the window with";
+    for (const Yuv& frame : frames_) ExpectWindow(frame);
+}
+
+TEST_F(WindowRecordingTest, FitsAResizedWindowIntoTheVideo) {
+    RecordWindow(ScreenCaptureMethod::kAuto, [&] { window_.Resize(160, 120); });
+    if (!on_gpu_) GTEST_SKIP() << "no GPU to capture the window with";
+    ExpectWindow(frames_.front());
+    ExpectWindow(frames_.back(), 0.25);  // At its own size, in the middle
+
+    window_.Resize(320, 240);
+    RecordWindow(ScreenCaptureMethod::kAuto, [&] { window_.Resize(960, 480); });
+    ExpectWindow(frames_.back(), 2.0 / 3.0);  // Scaled down to 320x160
+}
+
+TEST_F(WindowRecordingTest, HoldsTheLastPictureOfAMinimizedWindow) {
+    RecordWindow(ScreenCaptureMethod::kAuto, [&] { window_.Minimize(); });
+    ExpectWindow(frames_.back());
 }
 
 // A copy taken while recording is what a crash would leave behind.

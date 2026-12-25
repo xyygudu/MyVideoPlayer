@@ -50,9 +50,10 @@ target_link_libraries(mvp_core
 )
 
 if(WIN32)
-  # Screen (DXGI duplication, GDI, DWM), audio (WASAPI over COM) and camera
-  # (Media Foundation) capture; winmm raises the timer resolution.
-  set(MVP_CAPTURE_SYSTEM_LIBS d3d11 dxgi dwmapi winmm ole32 mfplat mf mfreadwrite mfuuid)
+  # Screen (DXGI duplication, Windows.Graphics.Capture, GDI, DWM), audio
+  # (WASAPI over COM) and camera (Media Foundation) capture; winmm raises the
+  # timer resolution.
+  set(MVP_CAPTURE_SYSTEM_LIBS d3d11 dxgi dwmapi winmm ole32 runtimeobject mfplat mf mfreadwrite mfuuid)
   target_link_libraries(mvp_core_objects PUBLIC ${MVP_CAPTURE_SYSTEM_LIBS})
   target_link_libraries(mvp_core PRIVATE ${MVP_CAPTURE_SYSTEM_LIBS})
   target_compile_definitions(mvp_core_objects PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)

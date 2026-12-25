@@ -321,6 +321,24 @@ TEST(GpuScreenSourceTest, DrawsTheCursorLikeGdi) {
     }
 }
 
+// Every recording captures on a thread of its own. When the last thread using
+// COM ends, COM must not unload the capture DLL, which still has threads running.
+TEST(GpuScreenSourceTest, SurvivesOneWindowCaptureAfterAnother) {
+    const auto device = PrimaryDevice();
+    if (!device) GTEST_SKIP() << "no suitable GPU";
+    const test::SolidColorWindow window(40, 40, 320, 240, 0x4060A0);
+    VideoCaptureOptions options;
+    options.mode = CaptureMode::kWindow;
+    options.window_id = window.id();
+    for (int i = 0; i < 40; ++i) {
+        std::thread([&] {
+            const auto source = capture::CreateScreenSource(options, device.get());
+            MediaFrame frame;
+            EXPECT_TRUE(source->Open() && source->Grab(&frame) && frame.IsValid());
+        }).join();
+    }
+}
+
 }  // namespace
 }  // namespace mvp
 

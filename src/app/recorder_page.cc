@@ -208,6 +208,11 @@ QWidget* RecorderPage::BuildVideoSection() {
     // 自动 / 桌面复制（DXGI） / GDI（兼容性好）
     method_combo_->addItems({QStringLiteral("\u81EA\u52A8"), QStringLiteral("\u684C\u9762\u590D\u5236\uFF08DXGI\uFF09"),
                              QStringLiteral("GDI\uFF08\u517C\u5BB9\u6027\u597D\uFF09")});
+    // 录制窗口时，「自动」只录窗口本身，不受遮挡影响，但不含它弹出的菜单；其他方式录窗口所在的屏幕区域
+    method_combo_->setToolTip(QStringLiteral(
+        "\u5F55\u5236\u7A97\u53E3\u65F6\uFF0C\u300C\u81EA\u52A8\u300D\u53EA\u5F55\u7A97\u53E3\u672C\u8EAB\uFF0C"
+        "\u4E0D\u53D7\u906E\u6321\u5F71\u54CD\uFF0C\u4F46\u4E0D\u542B\u5B83\u5F39\u51FA\u7684\u83DC\u5355\uFF1B"
+        "\u5176\u4ED6\u65B9\u5F0F\u5F55\u7A97\u53E3\u6240\u5728\u7684\u5C4F\u5E55\u533A\u57DF"));
     form->addRow(QStringLiteral("\u6355\u83B7\u65B9\u5F0F\uFF1A"), method_combo_);  // 捕获方式：
     cursor_box_ = new QCheckBox(QStringLiteral("\u5F55\u5236\u9F20\u6807\u6307\u9488"), video_section_);  // 录制鼠标指针
     cursor_box_->setChecked(true);

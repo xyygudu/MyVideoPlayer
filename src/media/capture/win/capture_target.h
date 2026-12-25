@@ -25,6 +25,8 @@ class CaptureTarget {
     /// The monitor holding the whole area, unless the target can move away
     /// from it; nullopt then.
     const std::optional<MonitorInfo>& Monitor() const { return monitor_; }
+    /// The window, if the target is one.
+    HWND Window() const { return window_; }
     /// "1280x720 at (0,0) on \\.\DISPLAY1", for logs.
     std::string Description() const;
 

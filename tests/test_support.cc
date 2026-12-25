@@ -142,17 +142,32 @@ SolidColorWindow::SolidColorWindow(int x, int y, int width, int height, uint32_t
                                 width, height, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     UpdateWindow(hwnd);
-    HBRUSH brush = CreateSolidBrush(RGB(rgb >> 16 & 0xFF, rgb >> 8 & 0xFF, rgb & 0xFF));
-    HDC dc = GetDC(hwnd);
-    const RECT area{0, 0, width, height};
-    FillRect(dc, &area, brush);
-    ReleaseDC(hwnd, dc);
-    GdiFlush();
     hwnd_ = hwnd;
-    brush_ = brush;
+    brush_ = CreateSolidBrush(RGB(rgb >> 16 & 0xFF, rgb >> 8 & 0xFF, rgb & 0xFF));
+    Fill();
     SetThreadDpiAwarenessContext(previous);
     std::this_thread::sleep_for(std::chrono::milliseconds(200));  // Until it is on screen
 }
+
+void SolidColorWindow::Fill() {
+    HWND hwnd = static_cast<HWND>(hwnd_);
+    RECT area{};
+    GetClientRect(hwnd, &area);
+    HDC dc = GetDC(hwnd);
+    FillRect(dc, &area, static_cast<HBRUSH>(brush_));
+    ReleaseDC(hwnd, dc);
+    GdiFlush();
+}
+
+void SolidColorWindow::Resize(int width, int height) {
+    const DPI_AWARENESS_CONTEXT previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    SetWindowPos(static_cast<HWND>(hwnd_), nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    UpdateWindow(static_cast<HWND>(hwnd_));
+    Fill();
+    SetThreadDpiAwarenessContext(previous);
+}
+
+void SolidColorWindow::Minimize() { ShowWindow(static_cast<HWND>(hwnd_), SW_SHOWMINNOACTIVE); }
 
 void SolidColorWindow::MoveTo(int x, int y) {
     const DPI_AWARENESS_CONTEXT previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

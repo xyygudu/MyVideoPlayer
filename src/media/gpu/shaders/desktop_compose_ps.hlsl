@@ -1,5 +1,6 @@
-// The recorded picture: the desktop converted to SDR, the click halo and the
-// mouse cursor (capture/win/gpu_screen_source.cc).
+// The recorded frame: the captured picture (a part of the desktop, or a
+// window) placed in it and converted to SDR, the click halo and the mouse
+// cursor (capture/win/gpu_screen_source.cc).
 
 cbuffer ComposeConstants : register(b0) {
     int2 cursor_origin;  // Top-left of the cursor image
@@ -8,12 +9,17 @@ cbuffer ComposeConstants : register(b0) {
     float halo_radius;
     float halo_alpha;    // 0: no halo
     float3 halo_color;
-    float sdr_white;     // Linear value of SDR white on an HDR desktop; 0: the desktop is 8-bit sRGB
+    float sdr_white;     // Linear value of SDR white in an HDR picture; 0: the picture is 8-bit sRGB
+    float2 picture_origin;  // Where the picture starts in the frame; black around it
+    float2 picture_size;    // Pixels of the picture
+    float picture_scale;    // Pixels of the picture per pixel of the frame
+    float3 compose_padding;
 };
 
-Texture2D<float4> desktop : register(t0);
+Texture2D<float4> picture : register(t0);
 Texture2D<float4> cursor_on_black : register(t1);
 Texture2D<float4> cursor_on_white : register(t2);
+SamplerState linear_clamp : register(s0);
 
 struct VsOutput {
     float4 position : SV_Position;
@@ -25,9 +31,26 @@ float3 HdrToSrgb(float3 scene) {
     return c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1.0 / 2.4) - 0.055;
 }
 
+float3 ReadPicture(float2 position) {
+    float2 p = (position - picture_origin) * picture_scale;
+    if (any(p < 0.0) || any(p >= picture_size)) {
+        return 0.0;
+    }
+    if (picture_scale == 1.0) {
+        return picture.Load(int3(int2(p), 0)).rgb;
+    }
+    // Four bilinear taps cover the pixels one output pixel stands for.
+    float2 tap = 0.25 * picture_scale;
+    float3 sum = picture.SampleLevel(linear_clamp, (p + tap * float2(-1.0, -1.0)) / picture_size, 0).rgb +
+                 picture.SampleLevel(linear_clamp, (p + tap * float2(1.0, -1.0)) / picture_size, 0).rgb +
+                 picture.SampleLevel(linear_clamp, (p + tap * float2(-1.0, 1.0)) / picture_size, 0).rgb +
+                 picture.SampleLevel(linear_clamp, (p + tap * float2(1.0, 1.0)) / picture_size, 0).rgb;
+    return 0.25 * sum;
+}
+
 float4 PSMain(VsOutput input) : SV_Target {
     int2 pixel = int2(input.position.xy);
-    float3 color = desktop.Load(int3(pixel, 0)).rgb;
+    float3 color = ReadPicture(input.position.xy);
     if (sdr_white > 0.0) {
         color = HdrToSrgb(color);
     }
