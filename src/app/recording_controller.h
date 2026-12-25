@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 #include <QObject>
 #include <QString>
@@ -13,6 +14,7 @@ class CountdownOverlay;
 class QScreen;
 class QTimer;
 class RecordingToolbar;
+class RegionControlBar;
 class RegionFrame;
 
 /// Runs one recording at a time for the UI: the countdown, mvp::Recorder
@@ -38,6 +40,12 @@ class RecordingController : public QObject {
     explicit RecordingController(QObject* parent = nullptr);
     ~RecordingController() override;
 
+    /// Sets the desktop region to show interactively while idle (`nullopt` hides
+    /// the staging frame and companion bar).
+    void SetStagingRegion(std::optional<mvp::DesktopRect> region);
+    void SetStartHotkeyHint(const QString& tip);
+    void HideAllOverlays();
+
     /// Runs the countdown, if any, then starts recording; StartFailed() if
     /// the recorder cannot start.
     void Start(const mvp::RecordOptions& options, const Presentation& presentation);
@@ -56,11 +64,17 @@ class RecordingController : public QObject {
     /// The recording ended; `succeeded` is false when it failed (see the log).
     void Finished(const QString& path, bool succeeded);
     void StartFailed();
+    void StagingRegionEdited(const mvp::DesktopRect& area);
+    void ReselectRequested();
+    void ShowMainRequested();
+    void StartRequested();
 
   private:
+    void ConnectOverlays();
     void BeginRecording();
-    void ShowHelpers();
-    void HideHelpers();
+    void LockOutlineFrame();
+    void ShowRecordingToolbar();
+    void SyncIdleOverlay();
     void OnStatsTick();
     void OnCompleted(mvp::RecordResult result);
     void SetPhase(Phase phase);
@@ -69,11 +83,13 @@ class RecordingController : public QObject {
     std::unique_ptr<mvp::Recorder> recorder_;
     mvp::RecordOptions options_;
     Presentation presentation_;
+    std::optional<mvp::DesktopRect> staging_region_;
     Phase phase_{Phase::kIdle};
 
     // Top-level windows, hence owned here rather than by a parent widget.
     std::unique_ptr<CountdownOverlay> countdown_;
     std::unique_ptr<RegionFrame> frame_;
+    std::unique_ptr<RegionControlBar> control_bar_;
     std::unique_ptr<RecordingToolbar> toolbar_;
     QTimer* stats_timer_{nullptr};
 };

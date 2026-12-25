@@ -31,20 +31,29 @@ class CaptureAreaSection : public QWidget {
     bool Fill(mvp::VideoCaptureOptions* options, QString* problem) const;
     /// The physical area that will be recorded; empty when unknown.
     mvp::DesktopRect Area() const;
+    std::optional<mvp::DesktopRect> Region() const { return region_; }
     mvp::CaptureMode Mode() const;
     uint64_t WindowId() const;
-    /// Re-lists monitors and windows.
+    bool IsPicking() const { return picking_; }
+    /// Updates the region from desktop frame dragging/resizing.
+    void SetRegion(const mvp::DesktopRect& region);
+    /// Minimizes the main window if needed and opens the frozen-screen picker.
+    void PickRegion();
+    /// Re-lists monitors and windows, clamping any existing region to active monitors.
     void Refresh();
 
     void LoadSettings(const QSettings& settings);
     void SaveSettings(QSettings& settings) const;
+
+  signals:
+    void AreaChanged();
+    void PickingChanged(bool picking);
 
   private:
     QWidget* BuildRegionRow();
     QWidget* BuildWindowRow();
     void RefreshMonitors();
     void RefreshWindows();
-    void PickRegion();
     void OnRegionPicked(std::optional<mvp::DesktopRect> region);
     void ShowRegion();
     void UpdateEnabled();
@@ -62,6 +71,8 @@ class CaptureAreaSection : public QWidget {
     std::vector<mvp::MonitorInfo> monitors_;
     std::vector<mvp::WindowInfo> windows_;
     std::optional<mvp::DesktopRect> region_;
+    bool picking_{false};
+    bool restore_main_on_cancel_{false};
 };
 
 #endif  // MVP_APP_CAPTURE_AREA_SECTION_H_

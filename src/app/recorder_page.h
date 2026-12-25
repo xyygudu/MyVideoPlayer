@@ -37,6 +37,9 @@ class RecorderPage : public QWidget {
     explicit RecorderPage(QWidget* parent = nullptr);
     ~RecorderPage() override;
 
+    /// Hides any top-level desktop overlays before the main window closes.
+    void ShutdownOverlays();
+
   signals:
     /// The user wants to watch a recording.
     void PlayRequested(const QString& path);
@@ -65,6 +68,8 @@ class RecorderPage : public QWidget {
     void OnStats(const mvp::RecordingStats& stats);
     void OnFinished(const QString& path, bool succeeded);
     void ReportMissingSources();
+    void SyncStagingOverlay();
+    void RestoreMainWindow();
 
     void LoadSettings();
     void SaveSettings() const;
@@ -101,6 +106,7 @@ class RecorderPage : public QWidget {
     std::vector<std::string> probed_encoders_;  // Written by the probe thread before it finishes
     mvp::RecordOptions requested_;              // What the current recording was asked to capture
     RecordingController::Phase last_phase_{RecordingController::Phase::kIdle};
+    bool shutting_down_{false};
 };
 
 #endif  // MVP_APP_RECORDER_PAGE_H_

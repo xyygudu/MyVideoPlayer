@@ -19,6 +19,7 @@ CountdownOverlay::CountdownOverlay()
                            Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus) {
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
+    setAttribute(Qt::WA_QuitOnClose, false);
     setFixedSize(kSize, kSize);
     timer_ = new QTimer(this);
     timer_->setInterval(1000);

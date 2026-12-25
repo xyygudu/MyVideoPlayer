@@ -156,3 +156,8 @@ void MainWindow::mousePressEvent(QMouseEvent* event) {
     QWidget::mousePressEvent(event);
 }
 
+void MainWindow::closeEvent(QCloseEvent* event) {
+    recorder_page_->ShutdownOverlays();
+    QWidget::closeEvent(event);
+}
+

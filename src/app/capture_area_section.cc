@@ -14,12 +14,14 @@
 
 #include <spdlog/spdlog.h>
 
+#include "region_geometry.h"
 #include "region_selector.h"
 
 namespace {
 
-// Lets the main window's hide animation end before the screens are grabbed.
+// Lets the main window's minimize animation end before the screens are grabbed.
 constexpr int kStepAsideMs = 250;
+constexpr int kOverlayClearMs = 50;
 constexpr int kMaxTitleLength = 60;
 
 QString MonitorName(const mvp::MonitorInfo& monitor, int index) {
@@ -60,7 +62,12 @@ CaptureAreaSection::CaptureAreaSection(QWidget* parent) : QWidget(parent) {
     grid->setColumnStretch(1, 1);
     for (QRadioButton* radio : {monitor_radio_, region_radio_, window_radio_}) {
         group->addButton(radio);
-        connect(radio, &QRadioButton::toggled, this, &CaptureAreaSection::UpdateEnabled);
+        connect(radio, &QRadioButton::toggled, this, [this](bool checked) {
+            UpdateEnabled();
+            if (checked) {
+                emit AreaChanged();
+            }
+        });
     }
     monitor_radio_->setChecked(true);
 
@@ -150,9 +157,18 @@ mvp::CaptureMode CaptureAreaSection::Mode() const {
 
 uint64_t CaptureAreaSection::WindowId() const { return window_combo_->currentData().toULongLong(); }
 
+void CaptureAreaSection::SetRegion(const mvp::DesktopRect& region) {
+    region_ = region;
+    ShowRegion();
+}
+
 void CaptureAreaSection::Refresh() {
     RefreshMonitors();
     RefreshWindows();
+    if (region_) {
+        region_ = region_geometry::ClampToMonitors(*region_, monitors_).value_or(*region_);
+        ShowRegion();
+    }
     UpdateEnabled();
 }
 
@@ -188,24 +204,44 @@ void CaptureAreaSection::RefreshWindows() {
 }
 
 void CaptureAreaSection::PickRegion() {
+    if (picking_) {
+        return;
+    }
     SPDLOG_INFO("UI: picking the recording region");
-    window()->hide();
-    QTimer::singleShot(kStepAsideMs, selector_, &RegionSelector::Start);
+    QWidget* main_window = window();
+    restore_main_on_cancel_ = main_window->isVisible() && !main_window->isMinimized();
+    picking_ = true;
+    emit PickingChanged(true);
+    int delay_ms = kOverlayClearMs;
+    if (!main_window->isMinimized()) {
+        main_window->showMinimized();
+        delay_ms = kStepAsideMs;
+    }
+    QTimer::singleShot(delay_ms, selector_, &RegionSelector::Start);
 }
 
 void CaptureAreaSection::OnRegionPicked(std::optional<mvp::DesktopRect> region) {
-    QWidget* main_window = window();
-    main_window->show();
-    main_window->raise();
-    main_window->activateWindow();
+    picking_ = false;
     if (!region) {
         SPDLOG_INFO("UI: region picking cancelled");
+        if (restore_main_on_cancel_) {
+            QWidget* main_window = window();
+            main_window->showNormal();
+            main_window->raise();
+            main_window->activateWindow();
+        }
+        emit PickingChanged(false);
         return;
     }
     SPDLOG_INFO("UI: region {}x{} at ({},{}) picked", region->width, region->height, region->x, region->y);
     region_ = region;
+    const bool already_region = region_radio_->isChecked();
     region_radio_->setChecked(true);
     ShowRegion();
+    emit PickingChanged(false);
+    if (already_region) {
+        emit AreaChanged();
+    }
 }
 
 void CaptureAreaSection::ShowRegion() {
@@ -215,7 +251,7 @@ void CaptureAreaSection::ShowRegion() {
 
 void CaptureAreaSection::UpdateEnabled() {
     monitor_combo_->setEnabled(monitor_radio_->isChecked());
-    pick_region_button_->setEnabled(region_radio_->isChecked());
+    pick_region_button_->setEnabled(true);
     region_label_->setEnabled(region_radio_->isChecked());
     window_combo_->setEnabled(window_radio_->isChecked());
     refresh_windows_button_->setEnabled(window_radio_->isChecked());
@@ -228,7 +264,8 @@ void CaptureAreaSection::LoadSettings(const QSettings& settings) {
     }
     const QRect region = settings.value("recorder/area/region").toRect();
     if (region.width() > 0 && region.height() > 0) {
-        region_ = mvp::DesktopRect{region.x(), region.y(), region.width(), region.height()};
+        const mvp::DesktopRect raw{region.x(), region.y(), region.width(), region.height()};
+        region_ = region_geometry::ClampToMonitors(raw, monitors_).value_or(raw);
         ShowRegion();
     }
     const int window = window_combo_->findText(settings.value("recorder/area/window").toString());

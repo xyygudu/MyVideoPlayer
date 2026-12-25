@@ -41,6 +41,11 @@ QString FormatBytes(qint64 bytes);
 /// the recorder's own overlays never appear in a recording.
 void ExcludeFromCapture(QWidget* window);
 
+/// Toggles full-window mouse click-through in place without recreating the
+/// native window handle on Windows (preserving WDA_EXCLUDEFROMCAPTURE and
+/// avoiding visual flicker).
+void SetClickThrough(QWidget* window, bool transparent);
+
 }  // namespace shared_ui
 
 #endif  // MVP_APP_SHARED_UI_H_

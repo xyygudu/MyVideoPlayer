@@ -34,6 +34,7 @@ IconButton* MakeButton(IconButton::IconKind kind, const QString& icon, const QSt
 RecordingToolbar::RecordingToolbar()
     : QWidget(nullptr, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool) {
     setAttribute(Qt::WA_TranslucentBackground);
+    setAttribute(Qt::WA_QuitOnClose, false);
     auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(14 + kDotSize + 8, 6, 8, 6);
     layout->setSpacing(6);

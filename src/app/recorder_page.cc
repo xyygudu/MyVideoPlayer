@@ -316,11 +316,19 @@ void RecorderPage::ConnectController() {
     connect(controller_, &RecordingController::StatsUpdated, this, &RecorderPage::OnStats);
     connect(controller_, &RecordingController::Finished, this, &RecorderPage::OnFinished);
     connect(controller_, &RecordingController::StartFailed, this, [this] {
-        window()->showNormal();
+        RestoreMainWindow();
         // 录制启动失败，请查看日志
         status_label_->setText(
             QStringLiteral("\u5F55\u5236\u542F\u52A8\u5931\u8D25\uFF0C\u8BF7\u67E5\u770B\u65E5\u5FD7"));
     });
+    connect(controller_, &RecordingController::StagingRegionEdited, area_section_,
+            &CaptureAreaSection::SetRegion);
+    connect(controller_, &RecordingController::ReselectRequested, area_section_,
+            &CaptureAreaSection::PickRegion);
+    connect(controller_, &RecordingController::ShowMainRequested, this, &RecorderPage::RestoreMainWindow);
+    connect(controller_, &RecordingController::StartRequested, this, &RecorderPage::OnStartStop);
+    connect(area_section_, &CaptureAreaSection::AreaChanged, this, &RecorderPage::SyncStagingOverlay);
+    connect(area_section_, &CaptureAreaSection::PickingChanged, this, &RecorderPage::SyncStagingOverlay);
 }
 
 void RecorderPage::SetupHotkeys() {
@@ -344,8 +352,11 @@ void RecorderPage::SetupHotkeys() {
                                "\u672A\u751F\u6548\uFF09");
     }
     hotkey_label_->setText(text);
-    start_button_->setToolTip(GlobalHotkeys::Text(kStartStopKey));
+    const QString start_key = GlobalHotkeys::Text(kStartStopKey);
+    start_button_->setToolTip(start_key);
     pause_button_->setToolTip(GlobalHotkeys::Text(kPauseKey));
+    controller_->SetStartHotkeyHint(
+        QStringLiteral("\u5F00\u59CB\u5F55\u5236 (%1)").arg(start_key));
 }
 
 void RecorderPage::ProbeEncoders() {
@@ -393,6 +404,7 @@ void RecorderPage::StartRecording() {
     if (!BuildOptions(&options, &problem)) {
         SPDLOG_INFO("UI: cannot record yet: {}", problem.toStdString());
         status_label_->setText(problem);
+        RestoreMainWindow();
         return;
     }
     SPDLOG_INFO("UI: start recording to '{}'", options.output_path);
@@ -488,9 +500,7 @@ void RecorderPage::OnStats(const mvp::RecordingStats& stats) {
 void RecorderPage::OnFinished(const QString& path, bool succeeded) {
     system_row_->ResetLevel();
     mic_row_->ResetLevel();
-    window()->showNormal();
-    window()->raise();
-    window()->activateWindow();
+    RestoreMainWindow();
     const QFileInfo file(path);
     const QString native = QDir::toNativeSeparators(path);
     if (succeeded) {
@@ -524,6 +534,27 @@ void RecorderPage::ReportMissingSources() {
     warning_label_->show();
 }
 
+void RecorderPage::ShutdownOverlays() {
+    shutting_down_ = true;
+    controller_->HideAllOverlays();
+}
+
+void RecorderPage::SyncStagingOverlay() {
+    const QWidget* top = window();
+    const bool window_alive = top && (top->isVisible() || top->isMinimized());
+    const bool should_stage = !shutting_down_ && window_alive && !isHidden() &&
+                              area_section_->Mode() == mvp::CaptureMode::kRegion &&
+                              !area_section_->IsPicking() && area_section_->Region().has_value();
+    controller_->SetStagingRegion(should_stage ? area_section_->Region() : std::nullopt);
+}
+
+void RecorderPage::RestoreMainWindow() {
+    QWidget* main_window = window();
+    main_window->showNormal();
+    main_window->raise();
+    main_window->activateWindow();
+}
+
 void RecorderPage::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
     if (controller_->phase() == Phase::kIdle) {
@@ -534,11 +565,13 @@ void RecorderPage::showEvent(QShowEvent* event) {
         camera_section_->SetPreviewAllowed(true);
     }
     RefreshRecent();
+    SyncStagingOverlay();
 }
 
 void RecorderPage::hideEvent(QHideEvent* event) {
     QWidget::hideEvent(event);
     camera_section_->SetPreviewAllowed(false);
+    SyncStagingOverlay();
 }
 
 void RecorderPage::LoadSettings() {

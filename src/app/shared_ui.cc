@@ -189,4 +189,22 @@ void ExcludeFromCapture(QWidget* window) {
 #endif
 }
 
+void SetClickThrough(QWidget* window, bool transparent) {
+#ifdef Q_OS_WIN
+    auto* hwnd = reinterpret_cast<HWND>(window->winId());
+    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    const LONG_PTR target = transparent ? (style | WS_EX_TRANSPARENT)
+                                        : (style & ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT));
+    if (target != style) {
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, target);
+    }
+#else
+    const bool was_visible = window->isVisible();
+    window->setWindowFlag(Qt::WindowTransparentForInput, transparent);
+    if (was_visible) {
+        window->show();
+    }
+#endif
+}
+
 }  // namespace shared_ui

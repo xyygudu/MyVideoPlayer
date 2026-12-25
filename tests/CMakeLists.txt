@@ -35,8 +35,12 @@ add_custom_target(mvp_test_media DEPENDS "${MVP_TEST_MEDIA_STAMP}")
 
 # --- Test executable: links the core objects directly to reach internal classes ---
 file(GLOB MVP_TEST_SOURCES CONFIGURE_DEPENDS *.cc *.h)
-add_executable(mvp_tests ${MVP_TEST_SOURCES})
+add_executable(mvp_tests
+  ${MVP_TEST_SOURCES}
+  "${CMAKE_SOURCE_DIR}/src/app/region_geometry.cc"
+)
 add_dependencies(mvp_tests mvp_test_media)
+target_include_directories(mvp_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/app")
 target_link_libraries(mvp_tests PRIVATE mvp_core_objects GTest::gtest)
 target_compile_definitions(mvp_tests PRIVATE
   MVP_CORE_STATIC_DEFINE
