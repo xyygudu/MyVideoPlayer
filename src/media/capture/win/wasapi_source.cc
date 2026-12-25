@@ -205,9 +205,10 @@ AudioSource::ReadStatus WasapiSource::Read(const PacketSink& sink) {
         }
         if (frames > 0) {
             AVFramePtr frame;
-            // The device timestamps its first sample on the QPC timeline.
+            // The device timestamps its first sample on the QPC timeline; with
+            // loopback, the time it will be played, often still ahead.
             const int64_t age = qpc_position ? win::QpcNow100ns() - static_cast<int64_t>(qpc_position) : 0;
-            if (FillFrame(data, frames, flags, frame.get())) sink(frame.get(), std::clamp(age / 1e7, 0.0, 1.0));
+            if (FillFrame(data, frames, flags, frame.get())) sink(frame.get(), std::clamp(age / 1e7, -1.0, 1.0));
         }
         capture_->ReleaseBuffer(frames);
     }

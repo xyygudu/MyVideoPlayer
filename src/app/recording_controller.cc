@@ -94,6 +94,7 @@ void RecordingController::Start(const mvp::RecordOptions& options, const Present
 }
 
 void RecordingController::BeginRecording() {
+    emit AboutToRecord();
     recorder_ = std::make_unique<mvp::Recorder>();
     // Runs on the recorder's thread; the destructor joins it before this dies.
     recorder_->SetCompletionCallback([this](mvp::RecordResult result) {

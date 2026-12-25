@@ -50,11 +50,19 @@ Recorder SHALL 只采用 `video_encoder` 的编码器名与 `crf`：码率控制
 - **THEN** 时长约 1.5 秒，采集帧数大于 25，文件大小大于 0
 
 ### Requirement: CameraPreview 预览摄像头
-`mvp::CameraPreview::Start(device_id, max_width, on_frame)` SHALL 以 `CameraCaptureNode` → `FrameCallbackSinkNode` 两节点图打开摄像头，在内部线程把每帧转换为宽度不超过 `max_width` 的 RGBA `CapturedFrame` 交给回调；摄像头打不开时返回 false。`Stop()` SHALL 关闭摄像头并等待线程退出。
+`mvp::CameraPreview::Start(device_id, max_width, on_frame, on_failed)` SHALL 立即返回，在内部线程以 `CameraCaptureNode` → `FrameCallbackSinkNode` 两节点图打开摄像头，把每帧转换为宽度不超过 `max_width` 的 RGBA `CapturedFrame` 交给 `on_frame`；摄像头打不开时 SHALL 调用 `on_failed`。`Stop()` SHALL 立即返回，返回后不再有回调，摄像头在后台关闭。`Release()` SHALL 在 `Stop()` 的基础上等到摄像头可供他人使用。再次 `Start()` 时 SHALL 先关闭前一个摄像头再打开新的；尚未开始打开就被取代的摄像头 SHALL 不被打开。
 
 #### Scenario: 录制前预览
 - **WHEN** 页面显示且启用了摄像头叠加
-- **THEN** 预览区显示摄像头实时画面；开始录制前预览停止以释放摄像头
+- **THEN** 预览区显示摄像头实时画面；录制打开设备之前预览已释放摄像头
+
+#### Scenario: 打开很慢的摄像头
+- **WHEN** 摄像头需要 1 秒才能打开
+- **THEN** `Start()` 与 `Stop()` 都不等待它
+
+#### Scenario: 快速切换
+- **WHEN** 摄像头 A 正在打开时依次选择 B、C
+- **THEN** 只打开 A 与 C，且不会同时打开；只有 C 的画面被交付
 
 ### Requirement: Recorder 磁盘空间保护
 Recorder SHALL 以防损坏方式写文件（`MuxOptions::crash_safe`）。输出所在磁盘可用空间低于 `RecordOptions::min_free_bytes`（默认 200 MB）时 `Start()` SHALL 返回 false；录制中 SHALL 每秒检查一次，低于该值时 SHALL 按 `Stop()` 的流程结束，得到完整文件并以 `RecordResult::kDiskFull` 完成。

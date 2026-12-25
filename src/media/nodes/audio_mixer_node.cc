@@ -80,9 +80,10 @@ bool AudioMixerNode::Negotiate() {
 
 bool AudioMixerNode::Prepare() {
     const AVChannelLayout stereo = StereoLayout();
-    for (auto& input : inputs_) {
-        input->resampler = std::make_unique<AudioResampler>(AV_SAMPLE_FMT_FLTP, kSampleRate, stereo);
-        input->ended = false;
+    for (size_t i = 0; i < inputs_.size(); ++i) {
+        inputs_[i]->audio =
+            std::make_unique<LiveAudioInput>(&timeline_, static_cast<int>(i), kSampleRate, stereo, kTolerance);
+        inputs_[i]->ended = false;
     }
     state_ = NodeState::kPrepared;
     return true;
@@ -140,34 +141,19 @@ void AudioMixerNode::PullInputs() {
             }
             if (HasFlag(buf->flags(), BufferFlags::kEos)) {
                 FinishInput(i);
-            } else {
-                WriteFrame(i, *buf);
+            } else if (buf->IsFrame()) {
+                input.audio->Write(buf->AsFrame().RawFrame(), buf->timestamp().pts);
             }
         }
     }
 }
 
-void AudioMixerNode::WriteFrame(size_t input, const MediaBuffer& buf) {
-    if (!buf.IsFrame() || !inputs_[input]->resampler->Convert(buf.AsFrame().RawFrame(), resampled_.get())) {
-        return;  // The resampler logs its failures
-    }
-    if (resampled_->nb_samples == 0) {
-        return;
-    }
-    // The resampler's tiny filter delay is absorbed as timestamp jitter.
-    const auto start = static_cast<int64_t>(std::llround(buf.timestamp().pts * kSampleRate));
-    timeline_.Write(static_cast<int>(input), reinterpret_cast<const float* const*>(resampled_->extended_data),
-                    resampled_->nb_samples, start);
-}
-
 void AudioMixerNode::FinishInput(size_t input) {
     InputState& state = *inputs_[input];
-    // Samples still held by the resampler continue the input's last write.
-    if (state.resampler->Convert(nullptr, resampled_.get()) && resampled_->nb_samples > 0) {
-        timeline_.Write(static_cast<int>(input), reinterpret_cast<const float* const*>(resampled_->extended_data),
-                        resampled_->nb_samples, timeline_.BufferedEnd(static_cast<int>(input)));
-    }
+    state.audio->Finish();
     state.ended = true;
+    SPDLOG_INFO("AudioMixerNode: input {} ended, following a clock {:+.1f} ppm off", input,
+                -1e6 * state.audio->Drift());
 }
 
 int64_t AudioMixerNode::Deadline(bool flushing) const {

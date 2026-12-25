@@ -60,6 +60,9 @@ class RecordingController : public QObject {
 
   signals:
     void PhaseChanged(RecordingController::Phase phase);
+    /// The recorder opens its devices as soon as this returns: whoever holds
+    /// one frees it now (connect directly).
+    void AboutToRecord();
     void StatsUpdated(const mvp::RecordingStats& stats);
     void Finished(const QString& path, mvp::RecordResult result);
     void StartFailed();

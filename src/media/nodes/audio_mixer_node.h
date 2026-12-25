@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "audio/audio_mix_timeline.h"
-#include "audio/audio_resampler.h"
+#include "audio/live_audio_input.h"
 #include "base/ffmpeg_utils.h"
 #include "graph/node.h"
 #include "graph/port.h"
@@ -18,9 +18,10 @@ namespace mvp::graph {
 class MediaGraph;
 
 /// Mixes live audio inputs into one 48 kHz stereo float stream, like OBS's
-/// audio mixer or ffmpeg's amix: each input is resampled, placed on a shared
-/// timeline by timestamp (AudioMixTimeline) and mixed in 1024-sample chunks
-/// stamped with their timeline position.
+/// audio mixer or ffmpeg's amix: each input is resampled and placed on a
+/// shared timeline by timestamp, following the clock of its device
+/// (LiveAudioInput), and mixed in 1024-sample chunks stamped with their
+/// timeline position.
 ///
 /// A chunk goes out as soon as every running input has covered it, or at
 /// the latest kLatency after its time on the master clock: a loopback
@@ -60,7 +61,7 @@ class AudioMixerNode : public INode {
   private:
     struct InputState {
         std::unique_ptr<InputPort> port;
-        std::unique_ptr<AudioResampler> resampler;
+        std::unique_ptr<LiveAudioInput> audio;  // Mixer thread only while running
         bool ended{false};
         std::atomic<float> gain{1.0f};
         std::atomic<float> level{0.0f};
@@ -69,7 +70,6 @@ class AudioMixerNode : public INode {
     void MixLoop();
     /// Moves everything queued on the inputs onto the timeline.
     void PullInputs();
-    void WriteFrame(size_t input, const MediaBuffer& buf);
     void FinishInput(size_t input);
     /// Emits the chunks that are due; false once downstream is gone.
     bool EmitDueChunks(bool flushing);
@@ -90,7 +90,6 @@ class AudioMixerNode : public INode {
 
     // Mixer thread only.
     AudioMixTimeline timeline_;
-    AVFramePtr resampled_;
 };
 
 }  // namespace mvp::graph

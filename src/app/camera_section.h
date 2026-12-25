@@ -3,6 +3,8 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
+#include <string>
 
 #include <QImage>
 #include <QWidget>
@@ -20,7 +22,8 @@ class QSettings;
 
 /// "摄像头": a picture-in-picture camera overlay for the recording, with a
 /// live preview while allowed (the page is visible and not recording: a
-/// camera usually serves one client at a time).
+/// camera usually serves one client at a time). The camera opens and closes
+/// in the background.
 class CameraSection : public QWidget {
     Q_OBJECT
 
@@ -30,6 +33,8 @@ class CameraSection : public QWidget {
 
     mvp::CameraOverlayOptions Options() const;
     void SetPreviewAllowed(bool allowed);
+    /// Disallows the preview and waits until the camera is free.
+    void ReleaseCamera();
     void RefreshDevices();
 
     void LoadSettings(const QSettings& settings);
@@ -38,7 +43,10 @@ class CameraSection : public QWidget {
   private:
     QWidget* BuildControls();
     void UpdatePreview();
-    void ShowFrame(const QImage& image);
+    void StartPreview(const std::string& id);
+    void StopPreview();
+    void ShowFrame(int session, const QImage& image);
+    void ShowOpenFailure(int session);
 
     QCheckBox* enabled_box_{nullptr};
     QComboBox* device_combo_{nullptr};
@@ -48,7 +56,8 @@ class CameraSection : public QWidget {
     QLabel* preview_label_{nullptr};
 
     std::unique_ptr<mvp::CameraPreview> preview_;
-    std::string previewing_id_;     // Camera the preview runs on
+    std::optional<std::string> previewing_id_;  // Camera the preview runs on or is opening
+    int preview_session_{0};                    // Tells what an earlier preview had queued
     bool preview_allowed_{false};
     std::atomic<bool> frame_pending_{false};  // A frame is queued to the GUI thread
 };

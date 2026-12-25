@@ -20,7 +20,10 @@ namespace mvp {
 /// Not thread-safe: owned and used by a single worker thread.
 class AudioResampler {
   public:
-    AudioResampler(AVSampleFormat out_format, int out_rate, const AVChannelLayout& out_layout);
+    /// An `adjustable` one resamples even at equal rates, so that Adjust()
+    /// works at any time.
+    AudioResampler(AVSampleFormat out_format, int out_rate, const AVChannelLayout& out_layout,
+                   bool adjustable = false);
     ~AudioResampler();
 
     AudioResampler(const AudioResampler&) = delete;
@@ -32,6 +35,12 @@ class AudioResampler {
     /// on failure; each new input configuration is reported only once.
     bool Convert(const AVFrame* in, AVFrame* out);
 
+    /// Stretches (> 0) or compresses (< 0) the output by the fraction `ratio`
+    /// for the next `out_samples` samples, like ffplay's synchronize_audio.
+    void Adjust(double ratio, int out_samples);
+    /// Output samples still to come for the input converted so far.
+    int64_t Delay() const;
+
   private:
     /// Makes swr_ match `in`; false if that configuration cannot be built.
     bool EnsureConfigured(const AVFrame* in);
@@ -41,6 +50,7 @@ class AudioResampler {
     AVSampleFormat out_format_;
     int out_rate_;
     AVChannelLayout out_layout_{};
+    const bool adjustable_;
 
     // Input configuration swr_ was (or failed to be) built for.
     bool has_input_{false};

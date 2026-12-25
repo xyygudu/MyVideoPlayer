@@ -321,8 +321,10 @@ void RecorderPage::ConnectController() {
     connect(controller_, &RecordingController::PhaseChanged, this, &RecorderPage::OnPhaseChanged);
     connect(controller_, &RecordingController::StatsUpdated, this, &RecorderPage::OnStats);
     connect(controller_, &RecordingController::Finished, this, &RecorderPage::OnFinished);
+    connect(controller_, &RecordingController::AboutToRecord, camera_section_, &CameraSection::ReleaseCamera);
     connect(controller_, &RecordingController::StartFailed, this, [this] {
         RestoreMainWindow();
+        camera_section_->SetPreviewAllowed(isVisible());
         // 录制启动失败，请查看日志
         status_label_->setText(
             QStringLiteral("\u5F55\u5236\u542F\u52A8\u5931\u8D25\uFF0C\u8BF7\u67E5\u770B\u65E5\u5FD7"));
@@ -416,7 +418,6 @@ void RecorderPage::StartRecording() {
     SPDLOG_INFO("UI: start recording to '{}'", options.output_path);
     SaveSettings();
     warning_label_->hide();
-    camera_section_->SetPreviewAllowed(false);  // The recording needs the camera
     requested_ = options;
 
     RecordingController::Presentation presentation;
@@ -484,6 +485,7 @@ void RecorderPage::OnPhaseChanged(Phase phase) {
     }
     system_row_->SetLocked(!idle);
     mic_row_->SetLocked(!idle);
+    camera_section_->SetPreviewAllowed(idle && isVisible());  // The recording needs the camera
     if (phase == Phase::kCountdown) {
         status_label_->setText(QStringLiteral("\u5373\u5C06\u5F00\u59CB\u2026"));  // 即将开始…
     } else if (phase == Phase::kStopping) {
@@ -533,7 +535,6 @@ void RecorderPage::OnFinished(const QString& path, mvp::RecordResult result) {
     if (file.exists() && file.size() > 0) {
         AddRecent(path);
     }
-    camera_section_->SetPreviewAllowed(isVisible());
 }
 
 void RecorderPage::ReportMissingSources() {

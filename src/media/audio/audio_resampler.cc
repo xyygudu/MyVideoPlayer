@@ -1,7 +1,10 @@
 #include "audio/audio_resampler.h"
 
+#include <cmath>
+
 extern "C" {
 #include <libavutil/frame.h>
+#include <libavutil/opt.h>
 #include <libswresample/swresample.h>
 }
 #include <spdlog/spdlog.h>
@@ -11,8 +14,8 @@ extern "C" {
 namespace mvp {
 
 AudioResampler::AudioResampler(AVSampleFormat out_format, int out_rate,
-                               const AVChannelLayout& out_layout)
-    : out_format_(out_format), out_rate_(out_rate) {
+                               const AVChannelLayout& out_layout, bool adjustable)
+    : out_format_(out_format), out_rate_(out_rate), adjustable_(adjustable) {
     av_channel_layout_copy(&out_layout_, &out_layout);
 }
 
@@ -48,6 +51,9 @@ bool AudioResampler::EnsureConfigured(const AVFrame* in) {
     int ret = swr_alloc_set_opts2(&swr_, &out_layout_, out_format_, out_rate_, &layout,
                                   static_cast<AVSampleFormat>(in->format), in->sample_rate,
                                   0, nullptr);
+    if (ret >= 0 && adjustable_) {
+        ret = av_opt_set_int(swr_, "flags", SWR_FLAG_RESAMPLE, 0);
+    }
     if (ret >= 0) {
         ret = swr_init(swr_);
     }
@@ -103,5 +109,17 @@ bool AudioResampler::Convert(const AVFrame* in, AVFrame* out) {
     out->nb_samples = converted;
     return true;
 }
+
+void AudioResampler::Adjust(double ratio, int out_samples) {
+    if (!swr_ || !adjustable_) {
+        return;
+    }
+    const int ret = swr_set_compensation(swr_, static_cast<int>(std::lround(ratio * out_samples)), out_samples);
+    if (ret < 0) {
+        SPDLOG_WARN("AudioResampler: adjusting the rate failed: {}", AvErrorString(ret));
+    }
+}
+
+int64_t AudioResampler::Delay() const { return swr_ ? swr_get_delay(swr_, out_rate_) : 0; }
 
 }  // namespace mvp

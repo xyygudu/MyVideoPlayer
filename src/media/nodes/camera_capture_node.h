@@ -19,7 +19,8 @@ namespace mvp::graph {
 /// differ afterwards, so consumers go by each frame's own size.
 class CameraCaptureNode : public LiveSourceNode {
   public:
-    explicit CameraCaptureNode(std::string device_id);
+    explicit CameraCaptureNode(const std::string& device_id);
+    explicit CameraCaptureNode(std::unique_ptr<capture::CameraSource> source);
     ~CameraCaptureNode() override;
 
     std::string Name() const override { return "CameraCaptureNode"; }

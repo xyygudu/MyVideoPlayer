@@ -26,7 +26,7 @@ constexpr mvp::OverlayCorner kCorners[] = {mvp::OverlayCorner::kBottomRight, mvp
 
 }  // namespace
 
-CameraSection::CameraSection(QWidget* parent) : QWidget(parent) {
+CameraSection::CameraSection(QWidget* parent) : QWidget(parent), preview_(std::make_unique<mvp::CameraPreview>()) {
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(16);
@@ -40,7 +40,7 @@ CameraSection::CameraSection(QWidget* parent) : QWidget(parent) {
 }
 
 CameraSection::~CameraSection() {
-    preview_.reset();  // Joins the thread that posts frames to this object
+    preview_.reset();  // Joins the threads that post to this object
 }
 
 QWidget* CameraSection::BuildControls() {
@@ -85,6 +85,11 @@ void CameraSection::SetPreviewAllowed(bool allowed) {
     UpdatePreview();
 }
 
+void CameraSection::ReleaseCamera() {
+    SetPreviewAllowed(false);
+    preview_->Release();
+}
+
 void CameraSection::RefreshDevices() {
     const QString selected = device_combo_->currentData().toString();
     {
@@ -109,36 +114,53 @@ void CameraSection::UpdatePreview() {
                              static_cast<QWidget*>(size_combo_), static_cast<QWidget*>(mirror_box_)}) {
         control->setEnabled(on);
     }
-    const std::string id = device_combo_->currentData().toString().toStdString();
-    if (on && preview_allowed_ && preview_ && previewing_id_ == id) {
-        return;  // Already previewing this camera
-    }
-    preview_.reset();
-    preview_label_->setPixmap(QPixmap());
     if (!on || !preview_allowed_) {
-        // 摄像头未开启 / 预览已暂停
+        StopPreview();
+        // 预览已暂停 / 摄像头未开启
         preview_label_->setText(on ? QStringLiteral("\u9884\u89C8\u5DF2\u6682\u505C")
                                    : QStringLiteral("\u6444\u50CF\u5934\u672A\u5F00\u542F"));
         return;
     }
-    preview_ = std::make_unique<mvp::CameraPreview>();
+    const std::string id = device_combo_->currentData().toString().toStdString();
+    if (previewing_id_ != id) {
+        StartPreview(id);
+    }
+}
+
+void CameraSection::StartPreview(const std::string& id) {
     previewing_id_ = id;
-    const bool started = preview_->Start(id, kPreviewWidth * 2, [this](const mvp::CapturedFrame& frame) {
+    const int session = ++preview_session_;
+    preview_label_->setText(QStringLiteral("\u6B63\u5728\u6253\u5F00\u6444\u50CF\u5934\u2026"));  // 正在打开摄像头…
+    const auto on_frame = [this, session](const mvp::CapturedFrame& frame) {
         if (frame_pending_.exchange(true)) {
             return;  // The GUI has not shown the previous frame yet
         }
         const QImage image(frame.rgba.data(), frame.width, frame.height, frame.width * 4, QImage::Format_RGBA8888);
-        QMetaObject::invokeMethod(this, [this, copy = image.copy()] { ShowFrame(copy); }, Qt::QueuedConnection);
-    });
-    if (!started) {
-        preview_.reset();
+        QMetaObject::invokeMethod(
+            this, [this, session, copy = image.copy()] { ShowFrame(session, copy); }, Qt::QueuedConnection);
+    };
+    const auto on_failed = [this, session] {
+        QMetaObject::invokeMethod(this, [this, session] { ShowOpenFailure(session); }, Qt::QueuedConnection);
+    };
+    preview_->Start(id, kPreviewWidth * 2, on_frame, on_failed);
+}
+
+void CameraSection::StopPreview() {
+    preview_->Stop();
+    previewing_id_.reset();
+    ++preview_session_;
+}
+
+void CameraSection::ShowOpenFailure(int session) {
+    if (session == preview_session_) {
+        StopPreview();  // The next UpdatePreview() tries again
         preview_label_->setText(QStringLiteral("\u65E0\u6CD5\u6253\u5F00\u6444\u50CF\u5934"));  // 无法打开摄像头
     }
 }
 
-void CameraSection::ShowFrame(const QImage& image) {
+void CameraSection::ShowFrame(int session, const QImage& image) {
     frame_pending_ = false;
-    if (!preview_) {
+    if (session != preview_session_) {
         return;  // Stopped while the frame was queued
     }
     const qreal dpr = devicePixelRatioF();

@@ -1,6 +1,7 @@
 #include "nodes/camera_capture_node.h"
 
 #include <cmath>
+#include <utility>
 
 extern "C" {
 #include <libavutil/pixfmt.h>
@@ -16,8 +17,10 @@ constexpr double kReopenInterval = 1.0;
 
 }  // namespace
 
-CameraCaptureNode::CameraCaptureNode(std::string device_id)
-    : source_(capture::CreateCameraSource(device_id)) {}
+CameraCaptureNode::CameraCaptureNode(const std::string& device_id)
+    : CameraCaptureNode(capture::CreateCameraSource(device_id)) {}
+
+CameraCaptureNode::CameraCaptureNode(std::unique_ptr<capture::CameraSource> source) : source_(std::move(source)) {}
 
 CameraCaptureNode::~CameraCaptureNode() { Stop(); }
 

@@ -35,7 +35,8 @@ class AudioSource {
     virtual int SampleFormat() const = 0;
     virtual std::string Description() const = 0;
     /// Hands every packet the device has buffered to `sink`, with how long
-    /// ago its first sample was captured.
+    /// ago its first sample was captured; negative when it is about to be
+    /// heard (loopback gets the audio a little before the speakers).
     virtual ReadStatus Read(const PacketSink& sink) = 0;
 };
 

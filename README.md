@@ -207,7 +207,7 @@ src/
 ├── media/          # 媒体引擎库 (mvp_core)，子目录按依赖分层：下层不依赖上层
 │   ├── base/       #   L0 基础：FFmpeg RAII 封装、MediaFrame、日志
 │   ├── sync/       #   L0 音视频同步：Clock、同步阈值
-│   ├── audio/      #   L1 音频算法：重采样、混音时间线
+│   ├── audio/      #   L1 音频算法：重采样、设备时钟补偿、混音时间线
 │   ├── video/      #   L1 视频算法与输出：pixel_ops、RGBA 转换、SDL3 渲染
 │   ├── gpu/        #   L1 GPU 设备抽象 + D3D11 实现（特效 pass、硬件帧呈现、录屏色彩转换）
 │   ├── capture/    #   L1 采集设备抽象 + 平台实现（屏幕、音频、摄像头）
