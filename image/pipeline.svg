@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 610" width="960" height="610" font-family="'Segoe UI','Microsoft YaHei',sans-serif" text-anchor="middle">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L10 5L0 10z" fill="#8A93A6"/>
+    </marker>
+    <style>
+      .node { fill: #FFFFFF; stroke: #2FA66A; stroke-width: 1.5; rx: 8px; }
+      .end { fill: #FFFFFF; stroke: #4C7DFF; stroke-width: 1.5; rx: 8px; }
+      .name { font-size: 13px; font-weight: 600; fill: #1F2329; }
+      .panel { fill: #F7F8FA; rx: 12px; }
+      .heading { font-size: 15px; font-weight: 700; fill: #1F2329; text-anchor: start; }
+      .hint { font-size: 12px; fill: #8A8F99; }
+      .flow { fill: none; stroke: #8A93A6; stroke-width: 1.8; marker-end: url(#arrow); }
+    </style>
+  </defs>
+  <rect width="960" height="610" fill="#FFFFFF"/>
+
+  <!-- Player -->
+  <rect class="panel" x="10" y="10" width="940" height="170"/>
+  <text class="heading" x="28" y="36">播放器 MediaPlayer</text>
+  <g>
+    <rect class="end" x="30" y="83" width="120" height="40"/>
+    <rect class="node" x="200" y="54" width="130" height="40"/>
+    <rect class="node" x="380" y="54" width="130" height="40"/>
+    <rect class="node" x="560" y="54" width="130" height="40"/>
+    <rect class="end" x="780" y="54" width="150" height="40"/>
+    <rect class="node" x="200" y="120" width="130" height="40"/>
+    <rect class="end" x="780" y="120" width="150" height="40"/>
+  </g>
+  <text class="name" x="90" y="108">Demux</text>
+  <text class="name" x="265" y="79">视频解码</text>
+  <text class="name" x="445" y="79">画面变换</text>
+  <text class="name" x="625" y="79">颜色调整</text>
+  <text class="name" x="855" y="79">VideoSink</text>
+  <text class="name" x="265" y="145">音频解码</text>
+  <text class="name" x="855" y="145">AudioSink</text>
+  <path class="flow" d="M150 95 H175 V74 H198"/>
+  <path class="flow" d="M150 111 H175 V140 H198"/>
+  <path class="flow" d="M330 74 H378"/>
+  <path class="flow" d="M510 74 H558"/>
+  <path class="flow" d="M690 74 H778"/>
+  <path class="flow" d="M330 140 H778"/>
+  <path class="flow" d="M855 120 V96" stroke-dasharray="4 3"/>
+  <text class="hint" x="790" y="112">音频主时钟</text>
+
+  <!-- Transcoder -->
+  <rect class="panel" x="10" y="192" width="940" height="170"/>
+  <text class="heading" x="28" y="218">转码器 Transcoder</text>
+  <g>
+    <rect class="end" x="30" y="265" width="120" height="40"/>
+    <rect class="node" x="200" y="236" width="130" height="40"/>
+    <rect class="node" x="560" y="236" width="130" height="40"/>
+    <rect class="node" x="200" y="302" width="130" height="40"/>
+    <rect class="node" x="560" y="302" width="130" height="40"/>
+    <rect class="end" x="780" y="265" width="150" height="40"/>
+  </g>
+  <text class="name" x="90" y="290">Demux</text>
+  <text class="name" x="265" y="261">视频解码</text>
+  <text class="name" x="625" y="261">视频编码</text>
+  <text class="name" x="265" y="327">音频解码</text>
+  <text class="name" x="625" y="327">音频编码</text>
+  <text class="name" x="855" y="290">Mux → 文件</text>
+  <path class="flow" d="M150 277 H175 V256 H198"/>
+  <path class="flow" d="M150 293 H175 V322 H198"/>
+  <path class="flow" d="M330 256 H558"/>
+  <path class="flow" d="M330 322 H558"/>
+  <path class="flow" d="M690 256 H735 V277 H778"/>
+  <path class="flow" d="M690 322 H735 V293 H778"/>
+
+  <!-- Recorder -->
+  <rect class="panel" x="10" y="374" width="940" height="226"/>
+  <text class="heading" x="28" y="400">录屏 Recorder</text>
+  <g>
+    <rect class="end" x="30" y="412" width="120" height="36"/>
+    <rect class="end" x="30" y="456" width="120" height="36"/>
+    <rect class="end" x="30" y="506" width="120" height="36"/>
+    <rect class="end" x="30" y="550" width="120" height="36"/>
+    <rect class="node" x="380" y="434" width="130" height="40"/>
+    <rect class="node" x="380" y="526" width="130" height="40"/>
+    <rect class="node" x="560" y="434" width="130" height="40"/>
+    <rect class="node" x="560" y="526" width="130" height="40"/>
+    <rect class="end" x="780" y="480" width="150" height="40"/>
+  </g>
+  <text class="name" x="90" y="435">屏幕采集</text>
+  <text class="name" x="90" y="479">摄像头</text>
+  <text class="name" x="90" y="529">系统声音</text>
+  <text class="name" x="90" y="573">麦克风</text>
+  <text class="name" x="445" y="459">画中画合成</text>
+  <text class="name" x="445" y="551">混音</text>
+  <text class="name" x="625" y="459">视频编码</text>
+  <text class="name" x="625" y="551">音频编码</text>
+  <text class="name" x="855" y="505">Mux → 文件</text>
+  <path class="flow" d="M150 430 H265 V446 H378"/>
+  <path class="flow" d="M150 474 H265 V462 H378"/>
+  <path class="flow" d="M150 524 H265 V538 H378"/>
+  <path class="flow" d="M150 568 H265 V554 H378"/>
+  <path class="flow" d="M510 454 H558"/>
+  <path class="flow" d="M510 546 H558"/>
+  <path class="flow" d="M690 454 H735 V492 H778"/>
+  <path class="flow" d="M690 546 H735 V508 H778"/>
+</svg>

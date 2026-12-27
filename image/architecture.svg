@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 700" width="960" height="700" font-family="'Segoe UI','Microsoft YaHei',sans-serif" text-anchor="middle">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L10 5L0 10z" fill="#8A93A6"/>
+    </marker>
+    <style>
+      .band { rx: 10px; }
+      .box { fill: #FFFFFF; stroke-width: 1.5; rx: 8px; }
+      .title { font-size: 15px; font-weight: 600; fill: #1F2329; }
+      .sub { font-size: 12px; fill: #646A73; }
+      .layer { font-size: 14px; font-weight: 600; fill: #1F2329; }
+      .hint { font-size: 11px; fill: #8A8F99; }
+      .flow { stroke: #8A93A6; stroke-width: 2; marker-end: url(#arrow); }
+    </style>
+  </defs>
+  <rect width="960" height="700" fill="#FFFFFF"/>
+
+  <!-- Applications -->
+  <rect class="band" x="10" y="10" width="940" height="84" fill="#EEF3FF"/>
+  <text class="layer" x="80" y="50">应用层</text>
+  <text class="hint" x="80" y="68">Qt 6 / 命令行</text>
+  <rect class="box" x="150" y="22" width="560" height="60" stroke="#4C7DFF"/>
+  <text class="title" x="430" y="47">mvp_app（音视频工具箱）</text>
+  <text class="sub" x="430" y="68">主页 · 播放器 · 转码器 · 录屏 · 设置</text>
+  <rect class="box" x="730" y="22" width="200" height="60" stroke="#4C7DFF"/>
+  <text class="title" x="830" y="47">mvp_transcode_cli</text>
+  <text class="sub" x="830" y="68">转码命令行（不依赖 Qt）</text>
+
+  <line class="flow" x1="480" y1="96" x2="480" y2="122"/>
+
+  <!-- mvp_core -->
+  <rect x="10" y="126" width="940" height="474" rx="12" fill="none" stroke="#4C7DFF" stroke-width="1.5" stroke-dasharray="6 5"/>
+  <text x="936" y="146" text-anchor="end" font-size="13" font-weight="600" fill="#4C7DFF">mvp_core（动态库）</text>
+
+  <text class="layer" x="80" y="190">公开接口</text>
+  <text class="hint" x="80" y="208">include/mvp · L4</text>
+  <g stroke="#7B61FF">
+    <rect class="box" x="150" y="162" width="140" height="60"/>
+    <rect class="box" x="300" y="162" width="140" height="60"/>
+    <rect class="box" x="450" y="162" width="140" height="60"/>
+    <rect class="box" x="600" y="162" width="140" height="60"/>
+    <rect class="box" x="750" y="162" width="180" height="60" stroke-dasharray="4 3"/>
+  </g>
+  <text class="title" x="220" y="189">MediaPlayer</text>
+  <text class="sub" x="220" y="209">播放与特效</text>
+  <text class="title" x="370" y="189">Transcoder</text>
+  <text class="sub" x="370" y="209">离线转码</text>
+  <text class="title" x="520" y="189">Recorder</text>
+  <text class="sub" x="520" y="209">屏幕录制</text>
+  <text class="title" x="670" y="189">CameraPreview</text>
+  <text class="sub" x="670" y="209">摄像头预览</text>
+  <text class="title" x="840" y="189">查询工具</text>
+  <text class="sub" x="840" y="209">探测 · 缩略图 · 设备枚举</text>
+
+  <line class="flow" x1="480" y1="226" x2="480" y2="248"/>
+
+  <rect class="band" x="24" y="252" width="912" height="72" fill="#E9F7EF"/>
+  <text class="layer" x="80" y="284">节点</text>
+  <text class="hint" x="80" y="302">nodes · L3</text>
+  <g stroke="#2FA66A">
+    <rect class="box" x="150" y="264" width="190" height="48"/>
+    <rect class="box" x="348" y="264" width="140" height="48"/>
+    <rect class="box" x="496" y="264" width="140" height="48"/>
+    <rect class="box" x="644" y="264" width="140" height="48"/>
+    <rect class="box" x="792" y="264" width="132" height="48"/>
+  </g>
+  <text class="sub" x="245" y="293">Demux · Decoder · Encoder · Mux</text>
+  <text class="sub" x="418" y="293">屏幕/摄像头/音频采集</text>
+  <text class="sub" x="566" y="293">画面变换 · 颜色调整</text>
+  <text class="sub" x="714" y="293">混音 · 画面合成</text>
+  <text class="sub" x="858" y="293">视频/音频 Sink</text>
+
+  <line class="flow" x1="480" y1="326" x2="480" y2="346"/>
+
+  <rect class="band" x="24" y="350" width="912" height="72" fill="#FFF4E5"/>
+  <text class="layer" x="80" y="382">图引擎</text>
+  <text class="hint" x="80" y="400">graph · L2</text>
+  <rect class="box" x="150" y="362" width="774" height="48" stroke="#E8912D"/>
+  <text class="title" x="537" y="391">MediaGraph：Node · Port · Link（有界队列）· MediaBuffer · MessageBus</text>
+
+  <line class="flow" x1="480" y1="424" x2="480" y2="444"/>
+
+  <rect class="band" x="24" y="448" width="912" height="72" fill="#F3F4F6"/>
+  <text class="layer" x="80" y="480">能力模块</text>
+  <text class="hint" x="80" y="498">L1</text>
+  <g stroke="#8A93A6">
+    <rect class="box" x="150" y="460" width="148" height="48"/>
+    <rect class="box" x="306" y="460" width="148" height="48"/>
+    <rect class="box" x="462" y="460" width="148" height="48"/>
+    <rect class="box" x="618" y="460" width="148" height="48"/>
+    <rect class="box" x="774" y="460" width="150" height="48"/>
+  </g>
+  <text class="title" x="224" y="481">audio</text>
+  <text class="sub" x="224" y="499">重采样 · 混音时间线</text>
+  <text class="title" x="380" y="481">video</text>
+  <text class="sub" x="380" y="499">像素处理 · 渲染</text>
+  <text class="title" x="536" y="481">gpu</text>
+  <text class="sub" x="536" y="499">D3D11 · HLSL</text>
+  <text class="title" x="692" y="481">capture</text>
+  <text class="sub" x="692" y="499">采集设备抽象与实现</text>
+  <text class="title" x="849" y="481">probe</text>
+  <text class="sub" x="849" y="499">媒体信息 · 缩略图</text>
+
+  <rect class="band" x="24" y="528" width="912" height="60" fill="#F3F4F6"/>
+  <text class="layer" x="80" y="555">基础</text>
+  <text class="hint" x="80" y="573">L0</text>
+  <g stroke="#8A93A6">
+    <rect class="box" x="150" y="536" width="383" height="44"/>
+    <rect class="box" x="541" y="536" width="383" height="44"/>
+  </g>
+  <text class="sub" x="341" y="563">base：FFmpeg RAII · MediaFrame · 日志</text>
+  <text class="sub" x="732" y="563">sync：Clock · 同步阈值</text>
+
+  <line class="flow" x1="480" y1="602" x2="480" y2="624"/>
+
+  <!-- Third-party -->
+  <rect class="band" x="10" y="628" width="940" height="62" fill="#F3F4F6"/>
+  <text class="layer" x="80" y="664">依赖</text>
+  <g stroke="#C3C8D1">
+    <rect class="box" x="150" y="639" width="140" height="40"/>
+    <rect class="box" x="300" y="639" width="120" height="40"/>
+    <rect class="box" x="430" y="639" width="120" height="40"/>
+    <rect class="box" x="560" y="639" width="260" height="40"/>
+    <rect class="box" x="830" y="639" width="100" height="40"/>
+  </g>
+  <text class="title" x="220" y="664">FFmpeg 7.1</text>
+  <text class="title" x="360" y="664">SDL3</text>
+  <text class="title" x="490" y="664">Direct3D 11</text>
+  <text class="sub" x="690" y="664">DXGI · WGC · WASAPI · Media Foundation</text>
+  <text class="title" x="880" y="664">spdlog</text>
+</svg>
