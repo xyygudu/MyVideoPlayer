@@ -87,7 +87,7 @@ void AudioCaptureNode::CaptureStep() {
 
 ReadStatus AudioCaptureNode::ReadPackets() {
     return source_->Read([this](AVFrame* frame, double age_seconds) {
-        // Data captured while paused belongs to no running time: Emit drops it.
+        // Data captured while idle belongs to no running time: Emit drops it.
         Emit(MediaBuffer(MediaFrame(frame), Timestamp{Now() - age_seconds}));
     });
 }

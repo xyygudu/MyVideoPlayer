@@ -63,45 +63,45 @@ CameraPreviewWorker::~CameraPreviewWorker() {
     thread_.join();
 }
 
-void CameraPreviewWorker::Start(Request request) { Replace(std::make_shared<Session>(std::move(request))); }
+void CameraPreviewWorker::Start(Request request) { Replace(std::make_shared<Session>(std::move(request)), {}); }
 
-void CameraPreviewWorker::Stop() { Replace(nullptr); }
-
-void CameraPreviewWorker::Release() {
-    Stop();
-    std::unique_lock lock(mutex_);
-    changed_.wait(lock, [this] { return !current_; });
+void CameraPreviewWorker::Stop(CameraPreview::ReleaseCallback on_released) {
+    Replace(nullptr, std::move(on_released));
 }
 
-void CameraPreviewWorker::Replace(std::shared_ptr<Session> next) {
+void CameraPreviewWorker::Replace(std::shared_ptr<Session> next, CameraPreview::ReleaseCallback on_released) {
     {
         std::lock_guard lock(mutex_);
         if (wanted_) {
             wanted_->End();
         }
         wanted_ = std::move(next);
+        on_released_ = std::move(on_released);
     }
     changed_.notify_all();
 }
 
 void CameraPreviewWorker::Run() {
     std::unique_ptr<graph::MediaGraph> graph;
+    std::shared_ptr<Session> current;  // The one `graph` was opened for
     std::unique_lock lock(mutex_);
     while (true) {
-        changed_.wait(lock, [this] { return exit_ || wanted_ != current_; });
+        changed_.wait(lock, [&] { return exit_ || wanted_ != current || on_released_; });
         lock.unlock();
         graph.reset();  // Closes the previous camera
         lock.lock();
-        current_ = wanted_;
-        changed_.notify_all();
         if (exit_) {
             return;
         }
-        if (const std::shared_ptr<Session> session = current_) {
-            lock.unlock();
-            graph = OpenGraph(session);
-            lock.lock();
+        current = wanted_;
+        const CameraPreview::ReleaseCallback released = std::exchange(on_released_, {});
+        lock.unlock();
+        if (current) {
+            graph = OpenGraph(current);
+        } else if (released) {
+            released();
         }
+        lock.lock();
     }
 }
 

@@ -167,6 +167,12 @@ void SolidColorWindow::Resize(int width, int height) {
     SetThreadDpiAwarenessContext(previous);
 }
 
+void SolidColorWindow::SetColor(uint32_t rgb) {
+    DeleteObject(static_cast<HBRUSH>(brush_));
+    brush_ = CreateSolidBrush(RGB(rgb >> 16 & 0xFF, rgb >> 8 & 0xFF, rgb & 0xFF));
+    Fill();
+}
+
 void SolidColorWindow::Minimize() { ShowWindow(static_cast<HWND>(hwnd_), SW_SHOWMINNOACTIVE); }
 
 void SolidColorWindow::MoveTo(int x, int y) {

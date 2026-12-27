@@ -33,12 +33,15 @@ class CameraSection : public QWidget {
 
     mvp::CameraOverlayOptions Options() const;
     void SetPreviewAllowed(bool allowed);
-    /// Disallows the preview and waits until the camera is free.
+    /// Disallows the preview; CameraReleased() follows once the camera is free.
     void ReleaseCamera();
     void RefreshDevices();
 
     void LoadSettings(const QSettings& settings);
     void SaveSettings(QSettings& settings) const;
+
+  signals:
+    void CameraReleased();
 
   private:
     QWidget* BuildControls();

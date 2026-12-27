@@ -68,6 +68,7 @@ class RecorderPage : public QWidget {
     void OnStats(const mvp::RecordingStats& stats);
     void OnFinished(const QString& path, mvp::RecordResult result);
     void ReportMissingSources();
+    void UpdateCameraPreview();
     void SyncStagingOverlay();
     void RestoreMainWindow();
 
@@ -105,7 +106,6 @@ class RecorderPage : public QWidget {
     QPointer<QThread> encoder_probe_;
     std::vector<std::string> probed_encoders_;  // Written by the probe thread before it finishes
     mvp::RecordOptions requested_;              // What the current recording was asked to capture
-    RecordingController::Phase last_phase_{RecordingController::Phase::kIdle};
     bool shutting_down_{false};
 };
 

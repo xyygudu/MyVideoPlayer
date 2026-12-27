@@ -51,6 +51,9 @@ class PictureSource {
 
     /// Brings Latest() up to date. False when this way cannot go on: use GDI.
     virtual bool Update(const CaptureTarget& target) = 0;
+    /// Instead of Update() while no pictures are wanted: for ways that queue
+    /// pictures. (Desktop duplication merges them, GDI reads the screen.)
+    virtual void Idle(const CaptureTarget& /*target*/) {}
     /// Whether the pictures show a window by itself, whatever covers it, and
     /// change size with it; otherwise they show the target's area of the screen.
     virtual bool ShowsWindowOnly() const { return false; }

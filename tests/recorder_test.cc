@@ -142,14 +142,22 @@ RecordOptions RegionRecording(const std::string& path) {
     return options;
 }
 
-// Drives one recording: `script` runs between Start and Stop; then waits for
-// the completion. kFailed if it did not complete in time.
+// Drives one recording: `script` runs between its first moment and Stop();
+// then waits for the completion. kFailed if it did not complete in time.
 RecordResult Record(Recorder& recorder, const RecordOptions& options, const std::function<void()>& script) {
+    std::promise<void> recording;
     std::promise<RecordResult> done;
     std::future<RecordResult> result = done.get_future();
+    recorder.SetStateCallback([&recording](RecorderState state) {
+        if (state == RecorderState::kRecording) recording.set_value();
+    });
     recorder.SetCompletionCallback([&done](RecordResult r) { done.set_value(r); });
-    if (!recorder.Start(options)) {
+    EXPECT_TRUE(recorder.Prepare(options));
+    recorder.Start();
+    if (recording.get_future().wait_for(10s) != std::future_status::ready) {
         ADD_FAILURE() << "the recording did not start";
+        recorder.Cancel();
+        result.wait();
         return RecordResult::kFailed;
     }
     script();
@@ -296,14 +304,13 @@ class WindowRecordingTest : public ::testing::Test {
         options.video.method = method;
         options.video.capture_cursor = false;
         options.video_encoder.crf = 12;
-        Recorder recorder;
-        ASSERT_EQ(Record(recorder, options, [&] {
+        ASSERT_EQ(Record(recorder_, options, [&] {
                       std::this_thread::sleep_for(400ms);
                       script();
                       std::this_thread::sleep_for(600ms);
                   }),
                   RecordResult::kSucceeded);
-        on_gpu_ = recorder.Sources().gpu_processing;
+        on_gpu_ = recorder_.Sources().gpu_processing;
         frames_ = FramesYuv(options.output_path);
         ASSERT_GT(frames_.size(), 15u);
         const SourceInfo info = SourceProbe::Probe(options.output_path);
@@ -320,6 +327,7 @@ class WindowRecordingTest : public ::testing::Test {
     }
 
     test::SolidColorWindow window_{40, 40, 320, 240, kColor};
+    Recorder recorder_;
     std::vector<Yuv> frames_;
     bool on_gpu_{false};
 };
@@ -356,6 +364,19 @@ TEST_F(WindowRecordingTest, HoldsTheLastPictureOfAMinimizedWindow) {
     ExpectWindow(frames_.back());
 }
 
+// Pictures drawn during a pause must not show up after it.
+TEST_F(WindowRecordingTest, SkipsWhatTheWindowDrewWhilePaused) {
+    RecordWindow(ScreenCaptureMethod::kAuto, [&] {
+        recorder_.Pause();
+        for (const uint32_t rgb : {0xFF0000u, 0x00FF00u, 0x0000FFu, 0xFFFFFFu, kColor}) {
+            window_.SetColor(rgb);
+            std::this_thread::sleep_for(60ms);
+        }
+        recorder_.Resume();
+    });
+    for (const Yuv& frame : frames_) ExpectWindow(frame);
+}
+
 // A copy taken while recording is what a crash would leave behind.
 TEST(RecorderTest, AnMp4CutOffByACrashStillPlays) {
     const RecordOptions options = RegionRecording(test::ScratchPath("record_crash.mp4"));
@@ -382,22 +403,18 @@ TEST(RecorderTest, StopsWithACompleteFileBeforeTheDiskIsFull) {
     };
     constexpr int64_t kBallast = 256LL * 1024 * 1024;
     options.min_free_bytes = free_now() - kBallast / 2;
-    std::promise<RecordResult> done;
     Recorder recorder;
-    recorder.SetCompletionCallback([&done](RecordResult r) { done.set_value(r); });
-    ASSERT_TRUE(recorder.Start(options));
-    std::this_thread::sleep_for(500ms);
-    std::ofstream(ballast, std::ios::binary).put(0);
-    std::filesystem::resize_file(ballast, static_cast<uintmax_t>(kBallast));
-    std::future<RecordResult> result = done.get_future();
-    const bool finished = result.wait_for(10s) == std::future_status::ready;
-    std::filesystem::remove(ballast);
-    ASSERT_TRUE(finished) << "the recording ignored the shrinking disk";
-    EXPECT_EQ(result.get(), RecordResult::kDiskFull);
+    // It ends by itself: the script waits for that before Stop() is called.
+    EXPECT_EQ(Record(recorder, options, [&] {
+                  std::this_thread::sleep_for(500ms);
+                  std::ofstream(ballast, std::ios::binary).put(0);
+                  std::filesystem::resize_file(ballast, static_cast<uintmax_t>(kBallast));
+                  test::WaitUntil([&] { return recorder.State() == RecorderState::kIdle; }, 10s);
+                  std::filesystem::remove(ballast);
+              }),
+              RecordResult::kDiskFull)
+        << "the recording ignored the shrinking disk";
     EXPECT_GT(Summarize(options.output_path, AVMEDIA_TYPE_VIDEO).packets, 0);
-
-    options.min_free_bytes = free_now() + (1LL << 40);
-    EXPECT_FALSE(recorder.Start(options)) << "there is not enough room to begin with";
 }
 
 TEST(RecorderTest, ReportsProgressWhileRecording) {
@@ -503,12 +520,63 @@ TEST(RecorderTest, RecordsWithoutOptionalSourcesThatFailToOpen) {
     EXPECT_TRUE(SourceProbe::Probe(options.output_path).audio_streams.empty());
 }
 
-TEST(RecorderTest, RefusesAnEmptyRegion) {
-    RecordOptions options = RegionRecording(test::ScratchPath("record_empty.mp4"));
-    options.video.region = {100, 100, 0, 0};
+TEST(RecorderTest, ReportsARecordingThatCannotStart) {
+    RecordOptions empty_region = RegionRecording(test::ScratchPath("record_not_started.mp4"));
+    empty_region.video.region = {100, 100, 0, 0};
+    RecordOptions full_disk = RegionRecording(empty_region.output_path);
+    full_disk.min_free_bytes = 1LL << 60;
+    for (const RecordOptions& options : {empty_region, full_disk}) {
+        std::promise<RecordResult> done;
+        std::future<RecordResult> result = done.get_future();
+        Recorder recorder;
+        recorder.SetCompletionCallback([&done](RecordResult r) { done.set_value(r); });
+        ASSERT_TRUE(recorder.Prepare(options));  // Reported without waiting for Start()
+        ASSERT_EQ(result.wait_for(10s), std::future_status::ready);
+        EXPECT_EQ(result.get(), RecordResult::kNotStarted);
+        EXPECT_FALSE(std::filesystem::exists(options.output_path));
+    }
+}
+
+// The countdown: devices are open long before the recording begins. Nothing
+// from that time may get into the file, and nothing may be missing.
+TEST(RecorderTest, StartsAtOnceWhenPreparedAhead) {
+    test::SolidColorWindow window(40, 40, 320, 240, 0xFF0000);
+    RecordOptions options = RegionRecording(test::ScratchPath("record_prepared.mp4"));
+    options.video.mode = CaptureMode::kWindow;
+    options.video.window_id = window.id();
+    options.video.capture_cursor = false;
+    options.video_encoder.crf = 12;
+    options.system_audio.enabled = !CaptureDevices::AudioDevices(AudioDeviceKind::kOutput).empty();
+    options.microphone.enabled = !CaptureDevices::AudioDevices(AudioDeviceKind::kInput).empty();
+    std::promise<void> ready, recording;
+    std::promise<RecordResult> done;
     Recorder recorder;
-    EXPECT_FALSE(recorder.Start(options));
-    EXPECT_EQ(recorder.State(), RecorderState::kIdle);
+    recorder.SetStateCallback([&](RecorderState s) { (s == RecorderState::kReady ? ready : recording).set_value(); });
+    recorder.SetCompletionCallback([&](RecordResult r) { done.set_value(r); });
+    ASSERT_TRUE(recorder.Prepare(options));
+    ASSERT_EQ(ready.get_future().wait_for(10s), std::future_status::ready);
+    for (const uint32_t rgb : {0x00FF00u, 0x0000FFu, 0xFFFFFFu, 0x4060A0u}) {
+        std::this_thread::sleep_for(500ms);
+        window.SetColor(rgb);
+    }
+    std::this_thread::sleep_for(200ms);
+    EXPECT_NEAR(recorder.Stats().elapsed_seconds, 0.0, 0.001);
+
+    const auto begin = std::chrono::steady_clock::now();
+    recorder.Start();
+    ASSERT_EQ(recording.get_future().wait_for(10s), std::future_status::ready);
+    EXPECT_LT(std::chrono::steady_clock::now() - begin, 100ms);
+    std::this_thread::sleep_for(2s);
+    recorder.Stop();
+    ASSERT_EQ(done.get_future().get(), RecordResult::kSucceeded);
+
+    const std::vector<Yuv> frames = FramesYuv(options.output_path);
+    ASSERT_GT(frames.size(), 40u);
+    for (size_t c = 0; c < 3; ++c) EXPECT_NEAR(frames.front()[c], ExpectedYuv(0x4060A0)[c], 2.0) << c;
+    EXPECT_NEAR(Summarize(options.output_path, AVMEDIA_TYPE_VIDEO).end_seconds, 2.0, 0.2);
+    if (recorder.Sources().system_audio || recorder.Sources().microphone) {
+        EXPECT_NEAR(Summarize(options.output_path, AVMEDIA_TYPE_AUDIO).end_seconds, 2.0, 0.2);
+    }
 }
 
 }  // namespace

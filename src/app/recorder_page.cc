@@ -321,10 +321,12 @@ void RecorderPage::ConnectController() {
     connect(controller_, &RecordingController::PhaseChanged, this, &RecorderPage::OnPhaseChanged);
     connect(controller_, &RecordingController::StatsUpdated, this, &RecorderPage::OnStats);
     connect(controller_, &RecordingController::Finished, this, &RecorderPage::OnFinished);
-    connect(controller_, &RecordingController::AboutToRecord, camera_section_, &CameraSection::ReleaseCamera);
+    connect(controller_, &RecordingController::CameraNeeded, camera_section_, &CameraSection::ReleaseCamera);
+    connect(camera_section_, &CameraSection::CameraReleased, controller_, &RecordingController::OnCameraReleased);
+    connect(controller_, &RecordingController::DevicesReady, this, &RecorderPage::ReportMissingSources);
+    connect(controller_, &RecordingController::DevicesFreed, this, &RecorderPage::UpdateCameraPreview);
     connect(controller_, &RecordingController::StartFailed, this, [this] {
         RestoreMainWindow();
-        camera_section_->SetPreviewAllowed(isVisible());
         // 录制启动失败，请查看日志
         status_label_->setText(
             QStringLiteral("\u5F55\u5236\u542F\u52A8\u5931\u8D25\uFF0C\u8BF7\u67E5\u770B\u65E5\u5FD7"));
@@ -397,6 +399,7 @@ void RecorderPage::OnStartStop() {
             StartRecording();
             break;
         case Phase::kCountdown:
+        case Phase::kStarting:
         case Phase::kRecording:
         case Phase::kPaused:
             controller_->Stop();
@@ -471,10 +474,11 @@ QString RecorderPage::NextOutputPath() const {
 
 void RecorderPage::OnPhaseChanged(Phase phase) {
     const bool idle = phase == Phase::kIdle;
+    const bool cancellable = phase == Phase::kCountdown || phase == Phase::kStarting;
     // 开始录制 / 取消 / 停止录制
     start_button_->setText(idle ? QStringLiteral("\u5F00\u59CB\u5F55\u5236")
-                                : phase == Phase::kCountdown ? QStringLiteral("\u53D6\u6D88")
-                                                             : QStringLiteral("\u505C\u6B62\u5F55\u5236"));
+                                : cancellable ? QStringLiteral("\u53D6\u6D88")
+                                              : QStringLiteral("\u505C\u6B62\u5F55\u5236"));
     start_button_->setEnabled(phase != Phase::kStopping);
     pause_button_->setEnabled(phase == Phase::kRecording || phase == Phase::kPaused);
     // 继续 / 暂停
@@ -485,17 +489,16 @@ void RecorderPage::OnPhaseChanged(Phase phase) {
     }
     system_row_->SetLocked(!idle);
     mic_row_->SetLocked(!idle);
-    camera_section_->SetPreviewAllowed(idle && isVisible());  // The recording needs the camera
+    UpdateCameraPreview();
     if (phase == Phase::kCountdown) {
         status_label_->setText(QStringLiteral("\u5373\u5C06\u5F00\u59CB\u2026"));  // 即将开始…
+    } else if (phase == Phase::kStarting) {
+        status_label_->setText(QStringLiteral("\u6B63\u5728\u542F\u52A8\u2026"));  // 正在启动…
     } else if (phase == Phase::kStopping) {
         status_label_->setText(QStringLiteral("\u6B63\u5728\u4FDD\u5B58\u2026"));  // 正在保存…
-    } else if (phase == Phase::kRecording && (last_phase_ == Phase::kIdle || last_phase_ == Phase::kCountdown)) {
-        ReportMissingSources();  // Just started
-    } else if (idle && status_label_->text().isEmpty()) {
-        status_label_->setText(QStringLiteral("\u5C31\u7EEA"));  // 就绪
+    } else if (idle) {
+        status_label_->setText(QStringLiteral("\u5C31\u7EEA"));  // 就绪; how a recording ended follows
     }
-    last_phase_ = phase;
 }
 
 void RecorderPage::OnStats(const mvp::RecordingStats& stats) {
@@ -550,6 +553,12 @@ void RecorderPage::ReportMissingSources() {
     warning_label_->setText(QStringLiteral("\u672A\u80FD\u6253\u5F00%1\uFF0C\u672C\u6B21\u5F55\u5236\u4E0D\u5305\u542B"
                                            "\u5B83\u4EEC").arg(missing.join(QStringLiteral("\u3001"))));
     warning_label_->show();
+    controller_->ShowNotice(warning_label_->text());  // This window may be minimized.
+}
+
+// A camera usually serves one client at a time, and the recording comes first.
+void RecorderPage::UpdateCameraPreview() {
+    camera_section_->SetPreviewAllowed(controller_->DevicesFree() && isVisible() && !window()->isMinimized());
 }
 
 void RecorderPage::ShutdownOverlays() {
@@ -580,7 +589,7 @@ void RecorderPage::showEvent(QShowEvent* event) {
         system_row_->RefreshDevices();
         mic_row_->RefreshDevices();
         camera_section_->RefreshDevices();
-        camera_section_->SetPreviewAllowed(true);
+        camera_section_->SetPreviewAllowed(controller_->DevicesFree());
     }
     RefreshRecent();
     SyncStagingOverlay();

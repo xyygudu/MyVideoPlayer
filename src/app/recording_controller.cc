@@ -1,5 +1,7 @@
 #include "recording_controller.h"
 
+#include <utility>
+
 #include <QGuiApplication>
 #include <QScreen>
 #include <QTimer>
@@ -35,15 +37,27 @@ RecordingController::RecordingController(QObject* parent)
     stats_timer_->setInterval(kStatsIntervalMs);
     connect(stats_timer_, &QTimer::timeout, this, &RecordingController::OnStatsTick);
     ConnectOverlays();
+    CreateRecorder();
 }
 
 RecordingController::~RecordingController() {
-    // First: joins the thread that may be posting OnCompleted() to this object.
+    // First: joins the thread that may be posting to this object.
     recorder_.reset();
 }
 
+void RecordingController::CreateRecorder() {
+    recorder_ = std::make_unique<mvp::Recorder>();
+    // Both run on the recorder's thread; the destructor joins it before this dies.
+    recorder_->SetStateCallback([this](mvp::RecorderState state) {
+        QMetaObject::invokeMethod(this, [this, state] { OnRecorderState(state); }, Qt::QueuedConnection);
+    });
+    recorder_->SetCompletionCallback([this](mvp::RecordResult result) {
+        QMetaObject::invokeMethod(this, [this, result] { OnCompleted(result); }, Qt::QueuedConnection);
+    });
+}
+
 void RecordingController::ConnectOverlays() {
-    connect(countdown_.get(), &CountdownOverlay::Finished, this, &RecordingController::BeginRecording);
+    connect(countdown_.get(), &CountdownOverlay::Finished, this, &RecordingController::OnCountdownFinished);
     connect(toolbar_.get(), &RecordingToolbar::PauseResumeClicked, this, &RecordingController::TogglePause);
     connect(toolbar_.get(), &RecordingToolbar::StopClicked, this, &RecordingController::Stop);
     connect(frame_.get(), &RegionFrame::RegionEdited, this, [this](const mvp::DesktopRect& area) {
@@ -83,34 +97,65 @@ void RecordingController::Start(const mvp::RecordOptions& options, const Present
     }
     options_ = options;
     presentation_ = presentation;
+    camera_free_ = !options.camera.enabled;
+    devices_ready_ = false;
     control_bar_->hide();
     LockOutlineFrame();
     if (presentation.countdown_seconds > 0) {
-        SetPhase(Phase::kCountdown);
         countdown_->Start(TargetScreen(), presentation.countdown_seconds);
-        return;
+        SetPhase(Phase::kCountdown);
+    } else {
+        OnCountdownFinished();
     }
-    BeginRecording();
+    if (!camera_free_) {
+        emit CameraNeeded();
+    }
+    PrepareRecorder();
 }
 
-void RecordingController::BeginRecording() {
-    emit AboutToRecord();
-    recorder_ = std::make_unique<mvp::Recorder>();
-    // Runs on the recorder's thread; the destructor joins it before this dies.
-    recorder_->SetCompletionCallback([this](mvp::RecordResult result) {
-        QMetaObject::invokeMethod(this, [this, result] { OnCompleted(result); }, Qt::QueuedConnection);
-    });
-    if (!recorder_->Start(options_)) {
-        recorder_.reset();
-        SetPhase(Phase::kIdle);
-        SyncIdleOverlay();
-        emit StartFailed();
+void RecordingController::OnCameraReleased() {
+    camera_free_ = true;
+    PrepareRecorder();
+}
+
+void RecordingController::PrepareRecorder() {
+    const bool wanted = phase_ == Phase::kCountdown || phase_ == Phase::kStarting;
+    if (!wanted || recorder_use_ != RecorderUse::kFree || !camera_free_) {
         return;
     }
-    SetPhase(Phase::kRecording);
-    ShowRecordingToolbar();
-    stats_timer_->start();
+    recorder_use_ = RecorderUse::kCurrent;
+    recorder_->Prepare(options_);
+    if (phase_ == Phase::kStarting) {
+        recorder_->Start();
+    }
 }
+
+void RecordingController::OnCountdownFinished() {
+    if (!devices_ready_) {
+        countdown_->ShowWaiting(TargetScreen());
+    }
+    SetPhase(Phase::kStarting);
+    if (recorder_use_ == RecorderUse::kCurrent) {
+        recorder_->Start();
+    }
+}
+
+void RecordingController::OnRecorderState(mvp::RecorderState state) {
+    if (recorder_use_ != RecorderUse::kCurrent) {
+        return;  // Cancelled while this was on its way
+    }
+    if (state == mvp::RecorderState::kReady) {
+        devices_ready_ = true;
+        emit DevicesReady();
+    } else if (state == mvp::RecorderState::kRecording) {
+        countdown_->Cancel();
+        SetPhase(Phase::kRecording);
+        ShowRecordingToolbar();
+        stats_timer_->start();
+    }
+}
+
+void RecordingController::ShowNotice(const QString& text) { countdown_->SetNotice(text); }
 
 void RecordingController::TogglePause() {
     if (phase_ == Phase::kRecording) {
@@ -128,24 +173,29 @@ void RecordingController::TogglePause() {
 }
 
 void RecordingController::Stop() {
-    if (phase_ == Phase::kCountdown) {
-        countdown_->Cancel();
-        SetPhase(Phase::kIdle);
-        SyncIdleOverlay();
+    if (phase_ == Phase::kCountdown || phase_ == Phase::kStarting) {
+        CancelStart();
     } else if (phase_ == Phase::kRecording || phase_ == Phase::kPaused) {
         recorder_->Stop();
         SetPhase(Phase::kStopping);
     }
 }
 
-mvp::RecordingSources RecordingController::Sources() const {
-    return recorder_ ? recorder_->Sources() : mvp::RecordingSources{};
+// The UI is idle again at once; the devices may take a while to close.
+void RecordingController::CancelStart() {
+    countdown_->Cancel();
+    if (recorder_use_ == RecorderUse::kCurrent) {
+        recorder_use_ = RecorderUse::kCancelled;
+        recorder_->Cancel();
+    }
+    SetPhase(Phase::kIdle);
+    SyncIdleOverlay();
 }
 
+mvp::RecordingSources RecordingController::Sources() const { return recorder_->Sources(); }
+
 void RecordingController::SetVolume(mvp::AudioSourceKind source, float volume) {
-    if (recorder_) {
-        recorder_->SetVolume(source, volume);
-    }
+    recorder_->SetVolume(source, volume);
 }
 
 void RecordingController::LockOutlineFrame() {
@@ -190,12 +240,23 @@ void RecordingController::OnStatsTick() {
 }
 
 void RecordingController::OnCompleted(mvp::RecordResult result) {
+    if (std::exchange(recorder_use_, RecorderUse::kFree) == RecorderUse::kCancelled) {
+        PrepareRecorder();  // The next recording may be waiting for the devices.
+        if (DevicesFree()) {
+            emit DevicesFreed();
+        }
+        return;
+    }
     stats_timer_->stop();
     toolbar_->hide();
-    SPDLOG_INFO("UI: recording finished ({})", result == mvp::RecordResult::kFailed ? "failed" : "file complete");
+    countdown_->Cancel();
     SetPhase(Phase::kIdle);
     SyncIdleOverlay();
-    emit Finished(QString::fromStdString(options_.output_path), result);
+    if (result == mvp::RecordResult::kNotStarted) {
+        emit StartFailed();
+    } else {
+        emit Finished(QString::fromStdString(options_.output_path), result);
+    }
 }
 
 void RecordingController::SetPhase(Phase phase) {

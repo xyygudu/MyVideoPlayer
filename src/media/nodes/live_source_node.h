@@ -28,8 +28,12 @@ class MediaGraph;
 ///
 /// - Device thread: capture APIs are thread-affine (COM apartments, DXGI
 ///   duplication, per-thread DPI awareness), so one thread opens the device
-///   during Open() (the real format is then known for negotiation), waits
-///   for Start(), captures, and closes the device before exiting.
+///   during Open() (the real format is then known for negotiation), captures,
+///   and closes the device before exiting.
+/// - Idling: from Prepare() until Start(), and while paused, the device keeps
+///   running but what it delivers is dropped. A graph can thus be prepared
+///   well ahead, and starts with a warm camera and without the sound or
+///   pictures its devices had queued in the meantime.
 /// - Running time: every source offers a clock frozen at 0 until it starts.
 ///   All sources stamp with the elected master clock, so they share one
 ///   timeline; the graph pauses every clock, so paused time is excluded,
@@ -69,7 +73,7 @@ class LiveSourceNode : public INode {
     /// Acquires the device and describes what it will produce.
     virtual bool OpenDevice(MediaFormat* format) = 0;
     /// One step of capture: wait for/produce data and Emit() it. Called
-    /// repeatedly while Capturing().
+    /// repeatedly while Capturing(), also while Idle().
     virtual void CaptureStep() = 0;
     virtual void CloseDevice() = 0;
 
@@ -81,11 +85,15 @@ class LiveSourceNode : public INode {
     /// Running time in seconds on the graph's master clock.
     double Now() const;
     bool Capturing() const;
-    bool Paused() const { return paused_.load(std::memory_order_acquire); }
-    /// Sends a buffer downstream; dropped while paused. False once the
+    /// No data is wanted: not started yet, or paused.
+    bool Idle() const {
+        return !started_.load(std::memory_order_acquire) || paused_.load(std::memory_order_acquire);
+    }
+    /// Sends a buffer downstream; dropped while Idle(). False once the
     /// downstream link is gone (the graph is stopping).
     bool Emit(MediaBuffer buf);
-    /// Waits up to `seconds`; returns early when capture should end.
+    /// Waits up to `seconds`; returns early when the node starts or capture
+    /// should end.
     void SleepFor(double seconds);
     void PostError(const std::string& detail);
     /// The graph's GPU device; null when the graph works in system memory.
@@ -95,8 +103,9 @@ class LiveSourceNode : public INode {
     enum class OpenResult { kPending, kOpened, kFailed };
 
     void DeviceThread();
-    /// Blocks until Start() or Stop(); true when capture should begin.
-    bool WaitForStart();
+    /// Blocks until Prepare() or Stop(): the clock to stamp with is known from
+    /// then on. True when capture should begin.
+    bool WaitUntilPrepared();
     void EndStream();
     /// The clock every live source stamps with.
     IClock* TimeBase() const;
@@ -112,10 +121,11 @@ class LiveSourceNode : public INode {
     mutable std::mutex mutex_;
     std::condition_variable cv_;
     OpenResult open_result_{OpenResult::kPending};
-    bool start_requested_{false};
+    bool prepared_{false};
     bool eos_requested_{false};
     bool stop_requested_{false};
 
+    std::atomic<bool> started_{false};
     std::atomic<bool> paused_{false};
     std::atomic<bool> downstream_gone_{false};  // Device thread only writes
 };

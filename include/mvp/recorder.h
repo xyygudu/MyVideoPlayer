@@ -10,17 +10,23 @@
 
 namespace mvp {
 
+class RecordingWorker;
+
 enum class RecorderState {
     kIdle,
+    kPreparing,  // Opening the devices and the output
+    kReady,      // Everything is open; waiting for Start()
     kRecording,
     kPaused,
-    kStopping,  // Finalizing the file; the completion callback follows
+    kStopping,  // Finalizing the file, or closing the devices of a cancelled recording
 };
 
 enum class RecordResult {
     kSucceeded,  // The file is complete
     kDiskFull,   // Stopped early because the disk was almost full; the file is complete
     kFailed,     // A device or the output failed (see the log); a partial file may remain
+    kNotStarted, // The screen or the output cannot be opened (see the log); there is no file
+    kCancelled,  // Given up on request; there is no file
 };
 
 enum class AudioSourceKind { kSystemAudio, kMicrophone };
@@ -49,40 +55,53 @@ struct RecordingSources {
 ///   System audio ─┬─► Mixer ─► Encoder(A) ───┴─► Mux ─► file
 ///   Microphone ───┘
 ///
-/// Threading: call the methods from one owner thread. The completion
-/// callback runs on an internal thread; it may destroy the Recorder or start
-/// a new recording, but must not block waiting for the owner thread.
+/// Opening devices takes as long as their drivers do, up to seconds for a
+/// camera, so it happens in the background and apart from the start: Prepare()
+/// during a countdown, and Start() begins to record at once.
+///
+/// Threading: call the methods from one owner thread; none waits for a
+/// device, except the destructor. The callbacks run on an internal thread and
+/// must not block waiting for the owner thread. The completion callback may
+/// destroy the Recorder or prepare a new recording.
 class MVP_CORE_EXPORT Recorder {
   public:
     Recorder();
-    /// Stops a running recording without invoking the completion callback.
+    /// Ends a recording without invoking the completion callback.
     ~Recorder();
 
     Recorder(const Recorder&) = delete;
     Recorder& operator=(const Recorder&) = delete;
 
-    /// Opens every source and the output, then starts recording. Returns
-    /// false (and reports nothing) when that fails; the log says why.
-    bool Start(const RecordOptions& options);
+    /// Opens every source and the output. The state callback reports kReady;
+    /// whatever happens, one completion callback marks the end, once every
+    /// device is free again. False while another recording is going on.
+    bool Prepare(const RecordOptions& options);
+    /// Records from now on; when still preparing, as soon as that is done.
+    void Start();
     void Pause();
     void Resume();
     /// Ends the recording: sources stop, encoders drain and the file is
-    /// finalized. Returns at once; the completion callback reports the end.
+    /// finalized. One that has not begun is cancelled.
     void Stop();
+    /// Gives the recording up, in whatever state, and leaves no file.
+    void Cancel();
 
     RecorderState State() const;
     RecordingStats Stats() const;
-    /// Valid from a successful Start() until the next one.
+    /// Valid from kReady until the next Prepare().
     RecordingSources Sources() const;
-    /// Changes a source's volume while recording.
+    /// Changes a source's volume from Prepare() on.
     void SetVolume(AudioSourceKind source, float volume);
 
+    /// Reports kReady and kRecording; the owner causes the other states.
+    using StateCallback = std::function<void(RecorderState state)>;
     using CompletionCallback = std::function<void(RecordResult result)>;
+    // Set them while idle.
+    void SetStateCallback(StateCallback cb);
     void SetCompletionCallback(CompletionCallback cb);
 
   private:
-    class Impl;
-    std::unique_ptr<Impl> impl_;
+    std::unique_ptr<RecordingWorker> worker_;
 };
 
 }  // namespace mvp

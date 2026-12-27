@@ -34,8 +34,9 @@ bool LiveSourceNode::Open() {
     {
         std::lock_guard lock(mutex_);
         open_result_ = OpenResult::kPending;
-        start_requested_ = eos_requested_ = stop_requested_ = false;
+        prepared_ = eos_requested_ = stop_requested_ = false;
     }
+    started_ = false;
     downstream_gone_ = false;
     device_thread_ = std::thread(&LiveSourceNode::DeviceThread, this);
 
@@ -67,6 +68,11 @@ bool LiveSourceNode::Prepare() {
     // Frozen at 0 until Start(): what is captured first is stamped 0.
     clock_->Reset(0.0, graph_ ? graph_->SeekEpoch() : 0);
     clock_->SetPaused(true);
+    {
+        std::lock_guard lock(mutex_);
+        prepared_ = true;
+    }
+    cv_.notify_all();
     state_ = NodeState::kPrepared;
     return true;
 }
@@ -79,7 +85,7 @@ bool LiveSourceNode::Start() {
     clock_->SetPaused(false);
     {
         std::lock_guard lock(mutex_);
-        start_requested_ = true;
+        started_ = true;
     }
     cv_.notify_all();
     state_ = NodeState::kRunning;
@@ -124,7 +130,7 @@ void LiveSourceNode::DeviceThread() {
         open_result_ = opened ? OpenResult::kOpened : OpenResult::kFailed;
     }
     cv_.notify_all();
-    if (opened && WaitForStart()) {
+    if (opened && WaitUntilPrepared()) {
         while (Capturing()) {
             CaptureStep();
         }
@@ -133,9 +139,9 @@ void LiveSourceNode::DeviceThread() {
     CloseDevice();
 }
 
-bool LiveSourceNode::WaitForStart() {
+bool LiveSourceNode::WaitUntilPrepared() {
     std::unique_lock lock(mutex_);
-    cv_.wait(lock, [this] { return start_requested_ || stop_requested_; });
+    cv_.wait(lock, [this] { return prepared_ || stop_requested_; });
     return !stop_requested_;
 }
 
@@ -164,7 +170,7 @@ bool LiveSourceNode::Capturing() const {
 }
 
 bool LiveSourceNode::Emit(MediaBuffer buf) {
-    if (Paused()) {
+    if (Idle()) {
         return true;
     }
     buf.set_serial(graph_ ? graph_->SeekEpoch() : 0);
@@ -180,8 +186,9 @@ void LiveSourceNode::SleepFor(double seconds) {
         return;
     }
     std::unique_lock lock(mutex_);
+    const bool started = started_;
     cv_.wait_for(lock, std::chrono::duration<double>(seconds),
-                 [this] { return eos_requested_ || stop_requested_; });
+                 [&] { return eos_requested_ || stop_requested_ || started_ != started; });
 }
 
 gpu::GpuDevice* LiveSourceNode::GpuDevice() const { return graph_ ? graph_->GpuDevice() : nullptr; }

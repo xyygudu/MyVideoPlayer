@@ -12,8 +12,8 @@ namespace {
 
 constexpr int kMinFrameRate = 1;
 constexpr int kMaxFrameRate = 120;
-// Polling period while paused (nothing is due: the running time stands still).
-constexpr double kPausedPoll = 0.02;
+// Polling period while idle (nothing is due: the running time stands still).
+constexpr double kIdlePoll = 0.02;
 
 }  // namespace
 
@@ -66,8 +66,9 @@ bool ScreenCaptureNode::SlotDue() {
 }
 
 void ScreenCaptureNode::CaptureStep() {
-    if (Paused()) {
-        SleepFor(kPausedPoll);
+    if (Idle()) {
+        source_->Idle();
+        SleepFor(kIdlePoll);
         return;
     }
     if (!SlotDue()) {

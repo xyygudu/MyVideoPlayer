@@ -87,7 +87,14 @@ void CameraSection::SetPreviewAllowed(bool allowed) {
 
 void CameraSection::ReleaseCamera() {
     SetPreviewAllowed(false);
-    preview_->Release();
+    preview_->Stop([this, session = preview_session_] {
+        const auto released = [this, session] {
+            if (session == preview_session_) {  // Else the preview has begun again
+                emit CameraReleased();
+            }
+        };
+        QMetaObject::invokeMethod(this, released, Qt::QueuedConnection);
+    });
 }
 
 void CameraSection::RefreshDevices() {
@@ -146,6 +153,9 @@ void CameraSection::StartPreview(const std::string& id) {
 }
 
 void CameraSection::StopPreview() {
+    if (!previewing_id_) {
+        return;
+    }
     preview_->Stop();
     previewing_id_.reset();
     ++preview_session_;

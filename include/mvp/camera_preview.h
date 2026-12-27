@@ -14,7 +14,7 @@ class CameraPreviewWorker;
 
 /// Live frames from a camera, e.g. to show the user what the recording's
 /// camera overlay will capture. A camera usually serves one client at a
-/// time: Release() it before a recording uses the same device.
+/// time: Stop() tells when another one, e.g. a recording, can use it.
 ///
 /// Opening a camera takes up to seconds, closing it a moment; both happen in
 /// the background, so Start() and Stop() suit a GUI thread.
@@ -25,6 +25,7 @@ class MVP_CORE_EXPORT CameraPreview {
   public:
     using FrameCallback = std::function<void(const CapturedFrame& frame)>;
     using FailureCallback = std::function<void()>;
+    using ReleaseCallback = std::function<void()>;
 
     CameraPreview();
     ~CameraPreview();
@@ -36,10 +37,10 @@ class MVP_CORE_EXPORT CameraPreview {
     /// frames scaled to at most `max_width` pixels wide; or calls `on_failed`
     /// when it cannot be opened.
     void Start(const std::string& device_id, int max_width, FrameCallback on_frame, FailureCallback on_failed);
-    /// No callback runs any more once this returns.
-    void Stop();
-    /// Like Stop(), but waits until the camera is free for others.
-    void Release();
+    /// No callback of Start() runs any more once this returns. `on_released`
+    /// is called once the camera is closed (at once if none is open), unless
+    /// Start() is called or this object destroyed first.
+    void Stop(ReleaseCallback on_released = {});
 
   private:
     std::unique_ptr<CameraPreviewWorker> worker_;

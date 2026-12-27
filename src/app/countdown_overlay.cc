@@ -1,6 +1,7 @@
 #include "countdown_overlay.h"
 
 #include <QFont>
+#include <QFontMetrics>
 #include <QPainter>
 #include <QScreen>
 #include <QTimer>
@@ -9,7 +10,13 @@
 
 namespace {
 
-constexpr int kSize = 160;  // Logical px
+// Logical px: a disc with the number, a line of text below it.
+constexpr int kDisc = 160;
+constexpr int kWidth = 560;
+constexpr int kNoticeGap = 12;
+constexpr int kNoticeHeight = 36;
+constexpr int kNoticePadding = 16;
+constexpr int kNoticeFont = 15;
 const QColor kBackground{0, 0, 0, 160};
 
 }  // namespace
@@ -20,7 +27,7 @@ CountdownOverlay::CountdownOverlay()
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_ShowWithoutActivating);
     setAttribute(Qt::WA_QuitOnClose, false);
-    setFixedSize(kSize, kSize);
+    setFixedSize(kWidth, kDisc + kNoticeGap + kNoticeHeight);
     timer_ = new QTimer(this);
     timer_->setInterval(1000);
     connect(timer_, &QTimer::timeout, this, &CountdownOverlay::Tick);
@@ -28,17 +35,33 @@ CountdownOverlay::CountdownOverlay()
 
 void CountdownOverlay::Start(QScreen* screen, int seconds) {
     remaining_ = seconds;
+    Appear(screen);
+    timer_->start();
+}
+
+void CountdownOverlay::ShowWaiting(QScreen* screen) {
+    timer_->stop();
+    remaining_ = 0;
+    Appear(screen);
+}
+
+void CountdownOverlay::Appear(QScreen* screen) {
     if (screen) {
-        move(screen->geometry().center() - QPoint(kSize / 2, kSize / 2));
+        move(screen->geometry().center() - QPoint(kWidth / 2, kDisc / 2));
     }
     show();
     shared_ui::ExcludeFromCapture(this);
-    timer_->start();
+    update();
+}
+
+void CountdownOverlay::SetNotice(const QString& text) {
+    notice_ = text;
     update();
 }
 
 void CountdownOverlay::Cancel() {
     timer_->stop();
+    notice_.clear();
     hide();
 }
 
@@ -47,7 +70,8 @@ void CountdownOverlay::Tick() {
         update();
         return;
     }
-    Cancel();
+    timer_->stop();
+    hide();
     emit Finished();
 }
 
@@ -56,11 +80,30 @@ void CountdownOverlay::paintEvent(QPaintEvent* /*event*/) {
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
     painter.setBrush(kBackground);
-    painter.drawEllipse(rect());
+    const QRect disc((kWidth - kDisc) / 2, 0, kDisc, kDisc);
+    painter.drawEllipse(disc);
+    if (!notice_.isEmpty()) {
+        PaintNotice(&painter);
+    }
     QFont font = painter.font();
-    font.setPixelSize(kSize / 2);
+    font.setPixelSize(kDisc / 2);
     font.setBold(true);
     painter.setFont(font);
     painter.setPen(Qt::white);
-    painter.drawText(rect(), Qt::AlignCenter, QString::number(remaining_));
+    painter.drawText(disc, Qt::AlignCenter, remaining_ > 0 ? QString::number(remaining_) : QStringLiteral("\u2026"));
+}
+
+void CountdownOverlay::PaintNotice(QPainter* painter) const {
+    painter->save();
+    QFont font = painter->font();
+    font.setPixelSize(kNoticeFont);
+    painter->setFont(font);
+    const QFontMetrics metrics(font);
+    const QString text = metrics.elidedText(notice_, Qt::ElideRight, kWidth - 2 * kNoticePadding);
+    const int width = metrics.horizontalAdvance(text) + 2 * kNoticePadding;
+    const QRect line((kWidth - width) / 2, kDisc + kNoticeGap, width, kNoticeHeight);
+    painter->drawRoundedRect(line, kNoticeHeight / 2.0, kNoticeHeight / 2.0);
+    painter->setPen(Qt::white);
+    painter->drawText(line, Qt::AlignCenter, text);
+    painter->restore();
 }

@@ -68,6 +68,7 @@ class SolidColorWindow {
     void MoveTo(int x, int y);
     void Resize(int width, int height);
     void Minimize();
+    void SetColor(uint32_t rgb);
 
   private:
     void Fill();

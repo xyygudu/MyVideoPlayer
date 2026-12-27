@@ -14,7 +14,6 @@ void CameraPreview::Start(const std::string& device_id, int max_width, FrameCall
                           FailureCallback on_failed) {
     worker_->Start({device_id, max_width, std::move(on_frame), std::move(on_failed)});
 }
-void CameraPreview::Stop() { worker_->Stop(); }
-void CameraPreview::Release() { worker_->Release(); }
+void CameraPreview::Stop(ReleaseCallback on_released) { worker_->Stop(std::move(on_released)); }
 
 }  // namespace mvp

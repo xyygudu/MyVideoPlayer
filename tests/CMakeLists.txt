@@ -68,31 +68,44 @@ gtest_discover_tests(mvp_tests DISCOVERY_MODE PRE_TEST PROPERTIES TIMEOUT 180)
 find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Test)
 find_package(spdlog REQUIRED)
 set(MVP_APP_DIR "${CMAKE_SOURCE_DIR}/src/app")
-add_executable(mvp_transcoder_ui_tests
+
+# mvp_add_ui_test(<target> <CTest name> <sources...>), run on the offscreen platform.
+function(mvp_add_ui_test target name)
+  add_executable(${target} ${ARGN} "${MVP_APP_DIR}/shared_ui.cc" "${MVP_APP_DIR}/resources/icons.qrc")
+  set_target_properties(${target} PROPERTIES AUTOMOC ON AUTORCC ON)
+  add_dependencies(${target} mvp_test_media)
+  target_include_directories(${target} PRIVATE "${MVP_APP_DIR}")
+  target_compile_definitions(${target} PRIVATE MVP_TEST_MEDIA_DIR="${MVP_TEST_MEDIA_DIR}")
+  target_link_libraries(${target} PRIVATE mvp_core Qt6::Widgets Qt6::Svg Qt6::Test spdlog::spdlog)
+  if(WIN32)
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_RUNTIME_DLLS:${target}> ${MVP_FFMPEG_DLLS}
+        $<TARGET_FILE_DIR:${target}>
+      COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${target}>/platforms"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:Qt6::QOffscreenIntegrationPlugin>
+        "$<TARGET_FILE_DIR:${target}>/platforms/"
+      COMMAND_EXPAND_LISTS
+    )
+  endif()
+  add_test(NAME ${name} COMMAND ${target})
+  set_tests_properties(${name} PROPERTIES TIMEOUT 90)
+endfunction()
+
+mvp_add_ui_test(mvp_transcoder_ui_tests TranscoderPageTest
   ui/transcoder_page_test.cc
   "${MVP_APP_DIR}/transcoder_page.cc"
   "${MVP_APP_DIR}/icon_button.cc"
-  "${MVP_APP_DIR}/shared_ui.cc"
-  "${MVP_APP_DIR}/resources/icons.qrc"
 )
-set_target_properties(mvp_transcoder_ui_tests PROPERTIES AUTOMOC ON AUTORCC ON)
-add_dependencies(mvp_transcoder_ui_tests mvp_test_media)
-target_include_directories(mvp_transcoder_ui_tests PRIVATE "${MVP_APP_DIR}")
-target_compile_definitions(mvp_transcoder_ui_tests PRIVATE MVP_TEST_MEDIA_DIR="${MVP_TEST_MEDIA_DIR}")
-target_link_libraries(mvp_transcoder_ui_tests PRIVATE
-  mvp_core Qt6::Widgets Qt6::Svg Qt6::Test spdlog::spdlog
+mvp_add_ui_test(mvp_recorder_ui_tests RecordingControllerTest
+  ui/recording_controller_test.cc
+  "${MVP_APP_DIR}/countdown_overlay.cc"
+  "${MVP_APP_DIR}/desktop_mapping.cc"
+  "${MVP_APP_DIR}/icon_button.cc"
+  "${MVP_APP_DIR}/recording_controller.cc"
+  "${MVP_APP_DIR}/recording_toolbar.cc"
+  "${MVP_APP_DIR}/region_control_bar.cc"
+  "${MVP_APP_DIR}/region_frame.cc"
+  "${MVP_APP_DIR}/region_geometry.cc"
 )
-if(WIN32)
-  add_custom_command(TARGET mvp_transcoder_ui_tests POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      $<TARGET_RUNTIME_DLLS:mvp_transcoder_ui_tests> ${MVP_FFMPEG_DLLS}
-      $<TARGET_FILE_DIR:mvp_transcoder_ui_tests>
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:mvp_transcoder_ui_tests>/platforms"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      $<TARGET_FILE:Qt6::QOffscreenIntegrationPlugin>
-      "$<TARGET_FILE_DIR:mvp_transcoder_ui_tests>/platforms/"
-    COMMAND_EXPAND_LISTS
-  )
-endif()
-add_test(NAME TranscoderPageTest COMMAND mvp_transcoder_ui_tests)
-set_tests_properties(TranscoderPageTest PROPERTIES TIMEOUT 90)

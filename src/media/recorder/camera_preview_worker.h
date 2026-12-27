@@ -45,14 +45,13 @@ class CameraPreviewWorker {
 
     // See CameraPreview.
     void Start(Request request);
-    void Stop();
-    void Release();
+    void Stop(CameraPreview::ReleaseCallback on_released = {});
 
   private:
     class Session;
 
     /// Ends the callbacks of the wanted session and wants `next` instead.
-    void Replace(std::shared_ptr<Session> next);
+    void Replace(std::shared_ptr<Session> next, CameraPreview::ReleaseCallback on_released);
     void Run();
     /// Null, after telling the session, when the camera cannot be opened.
     std::unique_ptr<graph::MediaGraph> OpenGraph(const std::shared_ptr<Session>& session) const;
@@ -61,8 +60,8 @@ class CameraPreviewWorker {
 
     std::mutex mutex_;  // Guards the members below; never held while a camera opens or closes
     std::condition_variable changed_;
-    std::shared_ptr<Session> wanted_;   // Set by the owner
-    std::shared_ptr<Session> current_;  // Set by the worker: may hold its camera until replaced
+    std::shared_ptr<Session> wanted_;
+    CameraPreview::ReleaseCallback on_released_;  // To be called; only while no session is wanted
     bool exit_{false};
 
     std::thread thread_;  // Last: runs on the members above

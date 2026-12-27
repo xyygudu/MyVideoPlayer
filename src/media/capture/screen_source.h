@@ -37,6 +37,9 @@ class ScreenSource {
     /// is none this time (no image yet, out of memory). Returns false only on
     /// a failure the source cannot recover from.
     virtual bool Grab(MediaFrame* frame) = 0;
+    /// Called regularly while no images are wanted, so that the next Grab()
+    /// gives the present image and not one that was queued before.
+    virtual void Idle() {}
 };
 
 /// The platform's implementation for `options`. With a `device` (which must

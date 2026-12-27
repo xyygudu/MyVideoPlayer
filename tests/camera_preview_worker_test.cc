@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -92,6 +93,12 @@ class CameraPreviewWorkerTest : public ::testing::Test {
     CameraPreviewWorker::Request Preview(const std::string& id) {
         return {id, 64, [this](const CapturedFrame&) { ++frames_; }, [this] { ++failures_; }};
     }
+    /// Stops the preview and waits until its camera is free.
+    void Release() {
+        std::promise<void> released;
+        worker_.Stop([&released] { released.set_value(); });
+        EXPECT_EQ(released.get_future().wait_for(2 * kTimeout), std::future_status::ready);
+    }
     static bool WaitFor(const std::atomic<int>& count) {
         const auto deadline = std::chrono::steady_clock::now() + kTimeout;
         while (count == 0 && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(1ms);
@@ -116,15 +123,16 @@ TEST_F(CameraPreviewWorkerTest, TheOwnerNeverWaitsForACameraToOpen) {
     EXPECT_TRUE(WaitFor(frames_));
 }
 
-TEST_F(CameraPreviewWorkerTest, ReleaseWhileOpeningFreesTheCameraWithoutCallbacks) {
+TEST_F(CameraPreviewWorkerTest, StoppingWhileOpeningTellsWhenTheCameraIsFree) {
     worker_.Start(Preview("a"));
     ASSERT_TRUE(cameras_.WaitUntilOpening("a"));
     std::thread driver([this] {
         std::this_thread::sleep_for(50ms);
         cameras_.LetThemOpen();
     });
-    worker_.Release();
+    Release();
     EXPECT_EQ(cameras_.InUse(), 0);
+    Release();  // Nothing is open: told at once
     EXPECT_EQ(cameras_.Opened().size(), size_t{1});
     EXPECT_EQ(frames_, 0);
     EXPECT_EQ(failures_, 0);
@@ -139,7 +147,7 @@ TEST_F(CameraPreviewWorkerTest, QuickSwitchingOpensOnlyTheLastCameraOneAtATime) 
     worker_.Start({"c", 64, [&](const CapturedFrame&) { ++last_frames; }, [] {}});
     cameras_.LetThemOpen();
     EXPECT_TRUE(WaitFor(last_frames));
-    worker_.Release();
+    Release();
     EXPECT_EQ(cameras_.Opened(), (std::vector<std::string>{"a", "c"}));
     EXPECT_EQ(cameras_.MostInUse(), 1);
     EXPECT_EQ(frames_, 0);

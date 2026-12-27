@@ -65,6 +65,8 @@ class WindowSource : public PictureSource {
     /// Waits for the first picture: false if the window gives none.
     bool Start();
     bool Update(const CaptureTarget& target) override;
+    // A full pool holds on to old frames, and one more is drawn once there is room.
+    void Idle(const CaptureTarget& target) override { Update(target); }
     bool ShowsWindowOnly() const override { return true; }
     std::string Name() const override {
         return std::string("Windows.Graphics.Capture") + (color_.hdr ? " (HDR)" : "");

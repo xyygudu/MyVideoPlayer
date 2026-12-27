@@ -140,6 +140,7 @@ class GpuScreenSource : public ScreenSource {
     PixelFormat Format() const override { return device_->Domain(); }
     std::string Description() const override;
     bool Grab(MediaFrame* frame) override;
+    void Idle() override;
 
   private:
     std::unique_ptr<PictureSource> CreatePictureSource() const;
@@ -225,6 +226,12 @@ bool GpuScreenSource::Grab(MediaFrame* frame) {
     }
     *frame = MediaFrame(target.get());
     return true;
+}
+
+void GpuScreenSource::Idle() {
+    if (target_.Follow()) {
+        pictures_->Idle(target_);
+    }
 }
 
 ComposeConstants GpuScreenSource::DescribeFrame(bool with_cursor) {

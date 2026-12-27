@@ -9,7 +9,7 @@ and camera subclasses), the platform capture backends behind
 ## Requirements
 
 ### Requirement: LiveSourceNode 在设备线程上管理设备
-系统 SHALL 提供 `LiveSourceNode` 基类（Source 类型、Active）。`Open()` SHALL 启动设备线程并等待其在该线程调用 `OpenDevice()` 的结果：成功时以设备报告的格式作为输出端口格式（媒体类型写入输出 caps），失败时节点进入 `kError`、线程结束、`Open()` 返回 false。设备线程 SHALL 等待 `Start()` 后反复调用 `CaptureStep()`，结束时在同一线程调用 `CloseDevice()`。派生类 SHALL 在析构函数中调用 `Stop()`。
+系统 SHALL 提供 `LiveSourceNode` 基类（Source 类型、Active）。`Open()` SHALL 启动设备线程并等待其在该线程调用 `OpenDevice()` 的结果：成功时以设备报告的格式作为输出端口格式（媒体类型写入输出 caps），失败时节点进入 `kError`、线程结束、`Open()` 返回 false。设备线程 SHALL 从 `Prepare()` 起反复调用 `CaptureStep()`，结束时在同一线程调用 `CloseDevice()`。派生类 SHALL 在析构函数中调用 `Stop()`。
 
 #### Scenario: 设备打不开
 - **WHEN** 音频源的设备 id 不存在
@@ -26,12 +26,20 @@ and camera subclasses), the platform capture backends behind
 - **WHEN** 屏幕源与系统声音源同时录制 2 秒
 - **THEN** 两路时间戳都从 0 附近开始，结束时刻相差不超过一个视频帧间隔与一个音频块
 
-### Requirement: 实时源在暂停时丢弃数据
-`SetPaused(true)` 后 `Emit()` SHALL 丢弃数据（返回 true）；图暂停同时冻结所有时钟，因此恢复后时间戳从暂停时刻继续。`Emit()` SHALL 在下游链路已中止时返回 false，并使 `Capturing()` 变为 false。
+### Requirement: 实时源空转时丢弃数据
+`Start()` 之前以及 `SetPaused(true)` 之后，实时源 SHALL 空转：设备照常运行，`Emit()` 丢弃数据（返回 true）。开始或恢复后，设备在空转期间排队的声音与画面 SHALL NOT 进入输出。图暂停同时冻结所有时钟，因此恢复后时间戳从暂停时刻继续。`Emit()` SHALL 在下游链路已中止时返回 false，并使 `Capturing()` 变为 false。
 
 #### Scenario: 暂停时长不进入文件
 - **WHEN** 录制 1 秒、暂停 1 秒、再录制 1 秒后停止
 - **THEN** 输出视频时长约 2 秒，约 60 帧（30fps）
+
+#### Scenario: 暂停期间窗口内容变化
+- **WHEN** 窗口录制暂停期间，窗口画了几种颜色后恢复原样，再继续录制
+- **THEN** 录像的每一帧都是原来的颜色
+
+#### Scenario: 提前打开声卡
+- **WHEN** 设备打开 4 秒后才开始录制，期间一直在播放声音
+- **THEN** 录音中没有开始之前的声音
 
 ### Requirement: kEndOfStream 结束实时流
 收到 `OnCommand({kEndOfStream})` 时，实时源 SHALL 停止采集、在设备线程推送一个带当前 seek 世代的 EOS 缓冲，然后关闭设备；`InterruptDevice()` SHALL 让阻塞在设备读取中的 `CaptureStep()` 尽快返回。`Stop()` SHALL 中止采集而不推送 EOS。
@@ -56,7 +64,7 @@ and camera subclasses), the platform capture backends behind
 
 #### Scenario: 空区域
 - **WHEN** 区域宽或高为 0
-- **THEN** 屏幕源打开失败，`Recorder::Start()` 返回 false
+- **THEN** 屏幕源打开失败，录制以 `kNotStarted` 完成
 
 #### Scenario: HDR 显示器上的颜色
 - **WHEN** 显示器处于 HDR 模式，屏幕上显示 sRGB (0,192,0) 的纯色
