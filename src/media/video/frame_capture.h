@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "base/media_frame.h"
+#include "mvp/captured_frame.h"
 
 namespace mvp {
 
@@ -12,6 +13,10 @@ namespace mvp {
 /// using the frame's own YUV matrix and range. False (logged) when the frame
 /// cannot be converted.
 bool ConvertToRgba(const MediaFrame& frame, std::vector<uint8_t>* rgba);
+
+/// The same, scaled down to at most `max_width` pixels wide. Sets everything
+/// in `out` but the pts.
+bool ConvertToRgba(const MediaFrame& frame, int max_width, CapturedFrame* out);
 
 }  // namespace mvp
 

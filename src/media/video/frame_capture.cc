@@ -1,5 +1,8 @@
 #include "video/frame_capture.h"
 
+#include <algorithm>
+#include <utility>
+
 extern "C" {
 #include <libavutil/frame.h>
 #include <libavutil/pixdesc.h>
@@ -28,6 +31,15 @@ void ApplySourceColorimetry(SwsContext* sws, const AVFrame* f) {
 }  // namespace
 
 bool ConvertToRgba(const MediaFrame& frame, std::vector<uint8_t>* rgba) {
+    CapturedFrame out;
+    if (!ConvertToRgba(frame, frame.width(), &out)) {
+        return false;
+    }
+    *rgba = std::move(out.rgba);
+    return true;
+}
+
+bool ConvertToRgba(const MediaFrame& frame, int max_width, CapturedFrame* out) {
     MediaFrame downloaded;
     const MediaFrame* src = &frame;
     if (frame.IsHardware()) {
@@ -39,8 +51,11 @@ bool ConvertToRgba(const MediaFrame& frame, std::vector<uint8_t>* rgba) {
         SPDLOG_WARN("ConvertToRgba: no frame data to convert");
         return false;
     }
+    const double scale = std::min(1.0, static_cast<double>(max_width) / f->width);
+    const int width = std::max(1, static_cast<int>(f->width * scale + 0.5));
+    const int height = std::max(1, static_cast<int>(f->height * scale + 0.5));
     SwsContext* sws = sws_getContext(f->width, f->height, WithoutJpegRange(f->format),
-                                     f->width, f->height, AV_PIX_FMT_RGBA,
+                                     width, height, AV_PIX_FMT_RGBA,
                                      SWS_BICUBIC | SWS_FULL_CHR_H_INT | SWS_ACCURATE_RND,
                                      nullptr, nullptr, nullptr);
     if (!sws) {
@@ -48,12 +63,14 @@ bool ConvertToRgba(const MediaFrame& frame, std::vector<uint8_t>* rgba) {
         return false;
     }
     ApplySourceColorimetry(sws, f);
-    rgba->resize(static_cast<size_t>(f->width) * f->height * 4);
-    uint8_t* dst[4] = {rgba->data(), nullptr, nullptr, nullptr};
-    const int dst_stride[4] = {f->width * 4, 0, 0, 0};
+    out->width = width;
+    out->height = height;
+    out->rgba.resize(static_cast<size_t>(width) * height * 4);
+    uint8_t* dst[4] = {out->rgba.data(), nullptr, nullptr, nullptr};
+    const int dst_stride[4] = {width * 4, 0, 0, 0};
     const int rows = sws_scale(sws, f->data, f->linesize, 0, f->height, dst, dst_stride);
     sws_freeContext(sws);
-    return rows == f->height;
+    return rows == height;
 }
 
 }  // namespace mvp

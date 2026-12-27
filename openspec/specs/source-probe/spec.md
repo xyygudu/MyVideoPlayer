@@ -29,6 +29,17 @@ Probe 失败时 SHALL 返回空的 SourceInfo（`video_streams` 和 `audio_strea
 - **WHEN** `SourceProbe::Probe("nonexistent.mp4")` 在不存在或损坏的文件上调用
 - **THEN** 返回的 `SourceInfo` 中 `video_streams` 和 `audio_streams` 均为空
 
+### Requirement: 视频缩略图
+系统 SHALL 提供 `VideoThumbnail::Extract(filepath, max_width)`，与 `SourceProbe` 一样独立于 Graph：打开文件，定位到前十分之一内的最后一个关键帧，软件解码一帧，转换为宽度不超过 `max_width` 的 RGBA `CapturedFrame`（保持宽高比、不放大，使用帧自身的矩阵与范围），然后关闭文件。没有可读画面时 SHALL 记录日志并返回 `width == 0`。调用会阻塞数十毫秒，界面代码 SHALL 在其他线程调用。
+
+#### Scenario: 缩小并保持颜色
+- **WHEN** 对 320x240 的 BT.709 纯色视频以 `max_width` 160 取缩略图
+- **THEN** 得到 160x120 的图像，颜色与播放时一致
+
+#### Scenario: 没有画面的文件
+- **WHEN** 文件不存在、只有音频或视频流没有任何帧
+- **THEN** 返回 `width == 0`，不崩溃
+
 ### Requirement: 探测独立于图统一生命周期
 源探测 SHALL 作为完全独立于 Graph 的前置阶段。MediaPlayer::Open SHALL 先调用 `SourceProbe::Probe()` 获取 `SourceInfo` 并缓存为成员 `info_`，选择默认流索引（第一个视频流、第一个音频流），然后调用 `BuildGraph()` 构建拓扑，最后图统一 Open→Negotiate→Prepare。
 
