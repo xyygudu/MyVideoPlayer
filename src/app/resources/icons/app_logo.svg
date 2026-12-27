@@ -1,13 +1,9 @@
 <svg viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <!-- App icon container -->
-  <rect x="6" y="6" width="88" height="88" rx="22" fill="currentColor" opacity="0.10"/>
-  <rect x="6" y="6" width="88" height="88" rx="22" stroke="currentColor" stroke-width="3.5"/>
-  <!-- Sound wave ring (outer) -->
-  <path d="M 16 30 A 35 35 0 0 1 84 30" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" opacity="0.35"/>
-  <!-- Sound wave ring (inner) -->
-  <path d="M 24 36 A 24 24 0 0 1 76 36" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round" opacity="0.5"/>
-  <!-- Main play triangle -->
-  <path d="M 40 32 L 72 50 L 40 68 Z" fill="currentColor" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/>
-  <!-- Accent dot -->
-  <circle cx="78" cy="22" r="3.5" fill="currentColor" opacity="0.45"/>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7FA8FF"/><stop offset="0.5" stop-color="#4F7CFF"/><stop offset="1" stop-color="#2F55E0"/></linearGradient>
+  </defs>
+  <rect x="4" y="4" width="92" height="92" rx="26" fill="url(#bg)"/>
+  <path d="M 38 34 L 38 29 A 7 7 0 0 1 45 22 L 55 22 A 7 7 0 0 1 62 29 L 62 34" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round"/>
+  <rect x="20" y="34" width="60" height="43" rx="11" fill="#FFFFFF"/>
+  <path d="M 45.5 47.5 L 58 55.5 L 45.5 63.5 Z" fill="#3E68F0" stroke="#3E68F0" stroke-width="6" stroke-linejoin="round"/>
 </svg>

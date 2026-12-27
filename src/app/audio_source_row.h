@@ -13,9 +13,9 @@ class QLabel;
 class QSettings;
 class QSlider;
 
-/// One audio source of a recording (system sound or microphone): an enable
-/// box, the device, its volume, and a level meter that is live while
-/// recording.
+/// One audio source of a recording (system sound or microphone), as a card
+/// row: the device and a switch, and while switched on its volume and a level
+/// meter that is live while recording.
 class AudioSourceRow : public QWidget {
     Q_OBJECT
 
@@ -45,6 +45,7 @@ class AudioSourceRow : public QWidget {
     const mvp::AudioDeviceKind kind_;
     QCheckBox* enabled_box_{nullptr};
     QComboBox* device_combo_{nullptr};
+    QWidget* level_row_{nullptr};
     QSlider* volume_slider_{nullptr};
     QLabel* volume_label_{nullptr};
     LevelMeter* meter_{nullptr};

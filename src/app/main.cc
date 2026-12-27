@@ -3,6 +3,7 @@
 
 #include "main_window.h"
 #include "mvp/logging.h"
+#include "shared_ui.h"
 
 namespace {
 
@@ -31,6 +32,7 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setOrganizationName(QStringLiteral("MyVideoPlayer"));
     QCoreApplication::setApplicationName(QStringLiteral("MyVideoPlayer"));
     SetupLogging();
+    QApplication::setWindowIcon(shared_ui::LoadSvgIcon(QStringLiteral(":/icons/app_logo.svg")));
 
     MainWindow window;
     window.show();

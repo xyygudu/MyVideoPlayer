@@ -13,13 +13,6 @@
 #include "app_theme.h"
 #include "shared_ui.h"
 
-namespace {
-
-QIcon CreateNavIcon(const QString& resource_path) {
-    return shared_ui::LoadSvgIcon(resource_path, ui_theme::kNavIconSize);
-}
-
-}  // namespace
 
 NavigationBar::NavigationBar(QWidget* parent) : QWidget(parent) {
     setFixedWidth(ui_theme::kNavWidth);
@@ -36,13 +29,13 @@ QWidget* BuildLogoArea(QWidget* parent) {
     auto* logo_area = new QWidget(parent);
     logo_area->setFixedHeight(ui_theme::kLogoAreaHeight);
     auto* logo_layout = new QHBoxLayout(logo_area);
-    logo_layout->setContentsMargins(0, 0, 8, 0);
+    logo_layout->setContentsMargins(ui_theme::kNavItemLeftPadding, 0, 8, 0);
     logo_layout->setSpacing(10);
 
+    const QSize logo_size(ui_theme::kLogoIconSize, ui_theme::kLogoIconSize);
     auto* logo_icon = new QLabel(logo_area);
-    logo_icon->setFixedSize(50, 50);
-    QPixmap pix(QStringLiteral(":/images/logo.png"));
-    logo_icon->setPixmap(pix.scaled(50, 50, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    logo_icon->setFixedSize(logo_size);
+    logo_icon->setPixmap(shared_ui::LoadSvgIcon(QStringLiteral(":/icons/app_logo.svg")).pixmap(logo_size));
     logo_layout->addWidget(logo_icon);
 
     auto* logo_label = new QLabel(QStringLiteral("\u97F3\u89C6\u9891\u5DE5\u5177\u7BB1"), logo_area);
@@ -63,8 +56,7 @@ void NavigationBar::SetupUi() {
 
     layout->addWidget(BuildLogoArea(this));
 
-    home_item_ = new NavItem(QStringLiteral("\u4E3B\u9875"), this);  // 主页
-    home_item_->SetIcon(CreateNavIcon(QStringLiteral(":/icons/home.svg")));
+    home_item_ = new NavItem(QStringLiteral(":/icons/home.svg"), QStringLiteral("\u4E3B\u9875"), this);  // 主页
     connect(home_item_, &NavItem::Clicked, this, [this] { SelectItem(Page::kHome); });
     layout->addWidget(home_item_);
 
@@ -72,8 +64,7 @@ void NavigationBar::SetupUi() {
     layout->addWidget(BuildQuickAccessBody());
     layout->addStretch(1);
 
-    settings_item_ = new NavItem(QStringLiteral("\u8BBE\u7F6E"), this);  // 设置
-    settings_item_->SetIcon(CreateNavIcon(QStringLiteral(":/icons/settings.svg")));
+    settings_item_ = new NavItem(QStringLiteral(":/icons/settings.svg"), QStringLiteral("\u8BBE\u7F6E"), this);  // 设置
     connect(settings_item_, &NavItem::Clicked, this, [this] { SelectItem(Page::kSettings); });
     layout->addWidget(settings_item_);
     layout->addSpacing(12);
@@ -97,11 +88,8 @@ QWidget* NavigationBar::BuildQuickAccessHeader() {
     qa_layout->addWidget(qa_label);
     qa_layout->addStretch(1);
 
-    quick_access_chevron_ =
-        new IconButton(IconButton::IconKind::kChevronDown, quick_access_header_);
-    quick_access_chevron_->setFixedSize(16, 16);
-    quick_access_chevron_->SetCustomIcon(
-        CreateNavIcon(QStringLiteral(":/icons/chevron_down.svg")));
+    quick_access_chevron_ = new IconButton(QStringLiteral(":/icons/chevron_down.svg"), 16, quick_access_header_);
+    quick_access_chevron_->setFixedSize(20, 20);
     connect(quick_access_chevron_, &QAbstractButton::clicked, this,
             &NavigationBar::OnQuickAccessToggled);
     qa_layout->addWidget(quick_access_chevron_);
@@ -114,19 +102,21 @@ QWidget* NavigationBar::BuildQuickAccessBody() {
     qa_body_layout->setContentsMargins(0, 0, 0, 0);
     qa_body_layout->setSpacing(0);
 
-    player_item_ = new NavItem(QStringLiteral("\u64AD\u653E\u5668"), quick_access_body_);  // 播放器
-    player_item_->SetIcon(CreateNavIcon(QStringLiteral(":/icons/player.svg")));
+    // 播放器
+    player_item_ =
+        new NavItem(QStringLiteral(":/icons/player.svg"), QStringLiteral("\u64AD\u653E\u5668"), quick_access_body_);
     connect(player_item_, &NavItem::Clicked, this, [this] { SelectItem(Page::kPlayer); });
     qa_body_layout->addWidget(player_item_);
 
+    // 转码器
     transcoder_item_ =
-        new NavItem(QStringLiteral("\u8F6C\u7801\u5668"), quick_access_body_);  // 转码器
-    transcoder_item_->SetIcon(CreateNavIcon(QStringLiteral(":/icons/converter.svg")));
+        new NavItem(QStringLiteral(":/icons/converter.svg"), QStringLiteral("\u8F6C\u7801\u5668"), quick_access_body_);
     connect(transcoder_item_, &NavItem::Clicked, this, [this] { SelectItem(Page::kTranscoder); });
     qa_body_layout->addWidget(transcoder_item_);
 
-    recorder_item_ = new NavItem(QStringLiteral("\u5F55\u5C4F"), quick_access_body_);  // 录屏
-    recorder_item_->SetIcon(CreateNavIcon(QStringLiteral(":/icons/recorder.svg")));
+    // 录屏
+    recorder_item_ =
+        new NavItem(QStringLiteral(":/icons/recorder.svg"), QStringLiteral("\u5F55\u5C4F"), quick_access_body_);
     connect(recorder_item_, &NavItem::Clicked, this, [this] { SelectItem(Page::kRecorder); });
     qa_body_layout->addWidget(recorder_item_);
 
@@ -154,11 +144,8 @@ void NavigationBar::UpdateSelection(Page page) {
 void NavigationBar::OnQuickAccessToggled() {
     bool now_visible = !quick_access_body_->isVisible();
     quick_access_body_->setVisible(now_visible);
-    quick_access_chevron_->SetCustomIcon(
-        CreateNavIcon(now_visible ? QStringLiteral(":/icons/chevron_down.svg")
-                                 : QStringLiteral(":/icons/chevron_right.svg")));
-    quick_access_chevron_->SetIconKind(now_visible ? IconButton::IconKind::kChevronDown
-                                                   : IconButton::IconKind::kChevronRight);
+    quick_access_chevron_->SetIcon(now_visible ? QStringLiteral(":/icons/chevron_down.svg")
+                                               : QStringLiteral(":/icons/chevron_right.svg"));
 }
 
 bool NavigationBar::eventFilter(QObject* watched, QEvent* event) {

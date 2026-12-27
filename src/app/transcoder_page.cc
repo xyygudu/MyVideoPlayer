@@ -6,7 +6,6 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -19,15 +18,17 @@
 
 #include <spdlog/spdlog.h>
 
-#include "icon_button.h"
 #include "app_theme.h"
+#include "card.h"
+#include "form_layout.h"
+#include "icon_button.h"
 #include "mvp/container_probe.h"
+#include "setting_row.h"
 #include "shared_ui.h"
+#include "source_drop_zone.h"
+#include "status_card.h"
 
 namespace {
-
-using shared_ui::LoadSvgIcon;
-using shared_ui::MakeSectionHeader;
 
 struct QualityPreset {
     int crf;
@@ -41,222 +42,179 @@ constexpr QualityPreset kQualityPresets[3] = {
     {28, "fast"},
 };
 
+QSpinBox* MakeSpinBox(int minimum, int maximum, int value, const QString& suffix, QWidget* parent) {
+    auto* spin = new QSpinBox(parent);
+    spin->setRange(minimum, maximum);
+    spin->setValue(value);
+    spin->setSuffix(suffix);
+    return spin;
+}
+
 }  // namespace
 
-TranscoderPage::TranscoderPage(QWidget* parent) : QWidget(parent) {
-    setAutoFillBackground(true);
-    QPalette pal = palette();
-    pal.setColor(QPalette::Window, ui_theme::kBgContent);
-    setPalette(pal);
-    setStyleSheet(shared_ui::FormStyleSheet());
-    SetupUi();
-}
+TranscoderPage::TranscoderPage(QWidget* parent) : QWidget(parent) { SetupUi(); }
 
 TranscoderPage::~TranscoderPage() = default;
 
 void TranscoderPage::SetupUi() {
-    auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(ui_theme::kContentPadding, ui_theme::kContentPadding,
-                               ui_theme::kContentPadding, ui_theme::kContentPadding);
-    layout->setSpacing(20);
-    layout->addWidget(BuildFileSection());
-    layout->addWidget(BuildBasicSection());
-    layout->addWidget(BuildAdvancedSection());
-    layout->addWidget(BuildActionSection());
+    auto* column = new QWidget(this);
+    auto* layout = new QVBoxLayout(column);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(ui_theme::kFormSectionSpacing);
+    layout->addWidget(BuildSourceSection());
+    layout->addWidget(BuildOutputSection());
+    layout->addWidget(BuildStatusCard());
     layout->addStretch(1);
-}
-
-QWidget* TranscoderPage::BuildFileSection() {
-    auto* container = new QWidget(this);
-    auto* v = new QVBoxLayout(container);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->setSpacing(10);
-    v->addWidget(MakeSectionHeader(QStringLiteral("\u6587\u4EF6"), container));  // 文件
-
-    auto* source_row = new QHBoxLayout();
-    source_row->setSpacing(8);
-    source_row->addWidget(new QLabel(QStringLiteral("\u8F93\u5165\u6587\u4EF6\uFF1A"), container));
-    source_path_edit_ = new QLineEdit(container);
-    source_path_edit_->setReadOnly(true);
-    source_path_edit_->setPlaceholderText(
-        QStringLiteral("\u9009\u62E9\u8981\u8F6C\u7801\u7684\u89C6\u9891\u6587\u4EF6\u2026"));
-    source_row->addWidget(source_path_edit_, 1);
-    browse_source_btn_ = new IconButton(IconButton::IconKind::kOpenFolder, container);
-    browse_source_btn_->setFixedSize(30, 30);
-    browse_source_btn_->SetCustomIcon(LoadSvgIcon(QStringLiteral(":/icons/file_open.svg"), 18));
-    connect(browse_source_btn_, &QAbstractButton::clicked, this, &TranscoderPage::OnBrowseSource);
-    source_row->addWidget(browse_source_btn_);
-    v->addLayout(source_row);
-
-    auto* output_row = new QHBoxLayout();
-    output_row->setSpacing(8);
-    output_row->addWidget(new QLabel(QStringLiteral("\u8F93\u51FA\u6587\u4EF6\uFF1A"), container));
-    output_path_edit_ = new QLineEdit(container);
-    output_path_edit_->setReadOnly(true);
-    output_path_edit_->setPlaceholderText(
-        QStringLiteral("\u9009\u62E9\u8F93\u51FA\u4F4D\u7F6E\u2026"));
-    output_row->addWidget(output_path_edit_, 1);
-    browse_output_btn_ = new IconButton(IconButton::IconKind::kOpenFolder, container);
-    browse_output_btn_->setFixedSize(30, 30);
-    browse_output_btn_->SetCustomIcon(LoadSvgIcon(QStringLiteral(":/icons/file_open.svg"), 18));
-    connect(browse_output_btn_, &QAbstractButton::clicked, this, &TranscoderPage::OnBrowseOutput);
-    output_row->addWidget(browse_output_btn_);
-    v->addLayout(output_row);
-
-    return container;
-}
-
-QWidget* TranscoderPage::BuildBasicSection() {
-    auto* group = new QWidget(this);
-    auto* v = new QVBoxLayout(group);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->setSpacing(10);
-    v->addWidget(MakeSectionHeader(QStringLiteral("\u57FA\u7840\u8BBE\u7F6E"), group));  // 基础设置
-
-    auto* form = new QFormLayout();
-    form->setVerticalSpacing(10);
-    form->setHorizontalSpacing(12);
-
-    container_combo_ = new QComboBox(group);
-    container_combo_->addItems({"mp4", "mkv"});
-    connect(container_combo_, &QComboBox::currentIndexChanged, this,
-            &TranscoderPage::OnContainerChanged);
-    form->addRow(QStringLiteral("\u5BB9\u5668\u683C\u5F0F\uFF1A"), container_combo_);
-
-    video_encoder_combo_ = new QComboBox(group);
-    form->addRow(QStringLiteral("\u89C6\u9891\u7F16\u7801\u5668\uFF1A"), video_encoder_combo_);
-
-    audio_encoder_combo_ = new QComboBox(group);
-    form->addRow(QStringLiteral("\u97F3\u9891\u7F16\u7801\u5668\uFF1A"), audio_encoder_combo_);
-
-    quality_preset_combo_ = new QComboBox(group);
-    quality_preset_combo_->addItems({QStringLiteral("\u9AD8\u8D28\u91CF"),
-                                     QStringLiteral("\u5747\u8861"),
-                                     QStringLiteral("\u5FEB\u901F")});
-    quality_preset_combo_->setCurrentIndex(1);  // 均衡 — matches EncodeParams defaults
-    connect(quality_preset_combo_, &QComboBox::currentIndexChanged, this,
-            &TranscoderPage::OnQualityPresetChanged);
-    form->addRow(QStringLiteral("\u753B\u8D28\u9884\u8BBE\uFF1A"), quality_preset_combo_);
-
-    v->addLayout(form);
+    form_layout::SetUpPage(this, column);
     RefreshEncoderOptions();
-    return group;
 }
 
-QWidget* TranscoderPage::BuildAdvancedSection() {
-    auto* container = new QWidget(this);
-    auto* v = new QVBoxLayout(container);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->setSpacing(10);
-    v->addWidget(BuildAdvancedHeader(container));
+QWidget* TranscoderPage::BuildSourceSection() {
+    QVBoxLayout* body = nullptr;
+    QWidget* section = form_layout::MakeSection(QStringLiteral("输入"), this, &body);
+    source_zone_ = new SourceDropZone(section);
+    browse_source_btn_ = source_zone_->browse_button();
+    connect(source_zone_, &SourceDropZone::BrowseRequested, this, &TranscoderPage::OnBrowseSource);
+    connect(source_zone_, &SourceDropZone::FileDropped, this, &TranscoderPage::SetSource);
+    body->addWidget(source_zone_);
+    return section;
+}
 
-    advanced_body_ = BuildAdvancedForm(container);
+QWidget* TranscoderPage::BuildOutputSection() {
+    QVBoxLayout* body = nullptr;
+    QWidget* section = form_layout::MakeSection(QStringLiteral("输出"), this, &body);
+    auto* card = new Card(section);
+
+    container_combo_ = new QComboBox(card);
+    container_combo_->addItems({"mp4", "mkv"});
+    connect(container_combo_, &QComboBox::currentIndexChanged, this, &TranscoderPage::OnContainerChanged);
+    quality_preset_combo_ = new QComboBox(card);
+    quality_preset_combo_->addItems({QStringLiteral("高质量"), QStringLiteral("均衡"), QStringLiteral("快速")});
+    quality_preset_combo_->setCurrentIndex(1);  // 均衡 — matches EncodeParams defaults
+    connect(quality_preset_combo_, &QComboBox::currentIndexChanged, this, &TranscoderPage::OnQualityPresetChanged);
+    video_encoder_combo_ = new QComboBox(card);
+    audio_encoder_combo_ = new QComboBox(card);
+
+    form_layout::FormGrid* grid = form_layout::AddForm(card);
+    grid->AddRow(new QLabel(QStringLiteral("保存为："), card), BuildOutputPathRow(card));
+    grid->AddHalves(new QLabel(QStringLiteral("容器格式："), card), container_combo_,
+                    new QLabel(QStringLiteral("画质预设："), card), quality_preset_combo_);
+    grid->AddHalves(new QLabel(QStringLiteral("视频编码器："), card), video_encoder_combo_,
+                    new QLabel(QStringLiteral("音频编码器："), card), audio_encoder_combo_);
+
+    card->AddRow(BuildAdvancedHeader(card));
+    advanced_body_ = BuildAdvancedForm(card);
     advanced_body_->setVisible(false);
-    v->addWidget(advanced_body_);
-    return container;
+    card->AddRow(advanced_body_);
+    body->addWidget(card);
+    return section;
+}
+
+QWidget* TranscoderPage::BuildOutputPathRow(QWidget* parent) {
+    auto* row = new QWidget(parent);
+    output_path_edit_ = new QLineEdit(row);
+    output_path_edit_->setReadOnly(true);
+    output_path_edit_->setPlaceholderText(QStringLiteral("选择视频后自动填写，也可以自己选择位置"));
+    browse_output_btn_ = new IconButton(QStringLiteral(":/icons/folder.svg"), ui_theme::kIconSize, row);
+    browse_output_btn_->setFixedSize(32, 32);
+    browse_output_btn_->setToolTip(QStringLiteral("选择输出位置"));
+    connect(browse_output_btn_, &QAbstractButton::clicked, this, &TranscoderPage::OnBrowseOutput);
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(8);
+    layout->addWidget(output_path_edit_, 1);
+    layout->addWidget(browse_output_btn_);
+    return row;
 }
 
 QWidget* TranscoderPage::BuildAdvancedHeader(QWidget* parent) {
-    auto* header = new QWidget(parent);
-    header->setFixedHeight(24);
-    auto* header_layout = new QHBoxLayout(header);
-    header_layout->setContentsMargins(0, 0, 0, 0);
-    header_layout->addWidget(
-        MakeSectionHeader(QStringLiteral("\u9AD8\u7EA7\u8BBE\u7F6E"), header));  // 高级设置
-    header_layout->addStretch(1);
-
-    advanced_chevron_ = new IconButton(IconButton::IconKind::kChevronRight, header);
-    advanced_chevron_->setFixedSize(18, 18);
-    advanced_chevron_->SetCustomIcon(
-        LoadSvgIcon(QStringLiteral(":/icons/chevron_right.svg"), 16));
-    connect(advanced_chevron_, &QAbstractButton::clicked, this,
-            &TranscoderPage::OnAdvancedToggled);
-    header_layout->addWidget(advanced_chevron_);
+    advanced_chevron_ = new IconButton(QStringLiteral(":/icons/chevron_right.svg"), ui_theme::kIconSize, parent);
+    advanced_chevron_->setFixedSize(24, 24);
+    connect(advanced_chevron_, &QAbstractButton::clicked, this, &TranscoderPage::OnAdvancedToggled);
+    auto* header = new SettingRow(QStringLiteral("高级设置"), QStringLiteral("码率控制、GOP、B 帧与音频码率"),
+                                  advanced_chevron_, parent);
+    header->SetClickTarget(advanced_chevron_);
+    header->setCursor(Qt::PointingHandCursor);
     return header;
 }
 
 QWidget* TranscoderPage::BuildAdvancedForm(QWidget* parent) {
     auto* body = new QWidget(parent);
-    advanced_form_ = new QFormLayout(body);
-    advanced_form_->setVerticalSpacing(10);
-    advanced_form_->setHorizontalSpacing(12);
-    advanced_form_->setContentsMargins(0, 4, 0, 0);
-
     rate_control_combo_ = new QComboBox(body);
     rate_control_combo_->addItems({QStringLiteral("CRF\uFF08\u6052\u5B9A\u8D28\u91CF\uFF09"),
                                    QStringLiteral("\u76EE\u6807\u7801\u7387")});
     connect(rate_control_combo_, &QComboBox::currentIndexChanged, this,
             &TranscoderPage::OnRateControlModeChanged);
-    advanced_form_->addRow(QStringLiteral("\u7801\u7387\u63A7\u5236\uFF1A"), rate_control_combo_);
 
-    crf_spin_ = new QSpinBox(body);
-    crf_spin_->setRange(0, 51);
-    crf_spin_->setValue(23);
-    advanced_form_->addRow(QStringLiteral("CRF\uFF1A"), crf_spin_);
+    crf_spin_ = MakeSpinBox(0, 51, 23, QString(), body);
+    bitrate_spin_ = MakeSpinBox(100, 100000, 2000, QStringLiteral(" kbps"), body);
+    gop_spin_ = MakeSpinBox(1, 1000, 250, QString(), body);
+    max_b_frames_spin_ = MakeSpinBox(0, 16, 2, QString(), body);
+    audio_bitrate_spin_ = MakeSpinBox(32, 512, 128, QStringLiteral(" kbps"), body);
 
-    bitrate_spin_ = new QSpinBox(body);
-    bitrate_spin_->setRange(100, 100000);
-    bitrate_spin_->setValue(2000);
-    bitrate_spin_->setSuffix(" kbps");
-    advanced_form_->addRow(QStringLiteral("\u76EE\u6807\u7801\u7387\uFF1A"), bitrate_spin_);
-    advanced_form_->setRowVisible(bitrate_spin_, false);
+    // The CRF and the target bitrate take turns in one field.
+    rate_value_label_ = new QLabel(body);
+    auto* rate_value = new QWidget(body);
+    auto* rate_value_layout = new QHBoxLayout(rate_value);
+    rate_value_layout->setContentsMargins(0, 0, 0, 0);
+    rate_value_layout->addWidget(crf_spin_);
+    rate_value_layout->addWidget(bitrate_spin_);
+    OnRateControlModeChanged(rate_control_combo_->currentIndex());
 
-    gop_spin_ = new QSpinBox(body);
-    gop_spin_->setRange(1, 1000);
-    gop_spin_->setValue(250);
-    advanced_form_->addRow(QStringLiteral("GOP \u5927\u5C0F\uFF1A"), gop_spin_);
-
-    max_b_frames_spin_ = new QSpinBox(body);
-    max_b_frames_spin_->setRange(0, 16);
-    max_b_frames_spin_->setValue(2);
-    advanced_form_->addRow(QStringLiteral("\u6700\u5927 B \u5E27\u6570\uFF1A"), max_b_frames_spin_);
-
-    audio_bitrate_spin_ = new QSpinBox(body);
-    audio_bitrate_spin_->setRange(32, 512);
-    audio_bitrate_spin_->setValue(128);
-    audio_bitrate_spin_->setSuffix(" kbps");
-    advanced_form_->addRow(QStringLiteral("\u97F3\u9891\u7801\u7387\uFF1A"), audio_bitrate_spin_);
-
+    auto* grid = new form_layout::FormGrid(body);
+    grid->setContentsMargins(ui_theme::kCardPadding, 14, ui_theme::kCardPadding, 14);
+    grid->AddHalves(new QLabel(QStringLiteral("\u7801\u7387\u63A7\u5236\uFF1A"), body), rate_control_combo_,  // 码率控制：
+                    rate_value_label_, rate_value);
+    grid->AddHalves(new QLabel(QStringLiteral("GOP \u5927\u5C0F\uFF1A"), body), gop_spin_,  // GOP 大小：
+                    new QLabel(QStringLiteral("\u6700\u5927 B \u5E27\u6570\uFF1A"), body), max_b_frames_spin_);
+    grid->AddHalves(new QLabel(QStringLiteral("\u97F3\u9891\u7801\u7387\uFF1A"), body), audio_bitrate_spin_);  // 音频码率：
     return body;
 }
 
-QWidget* TranscoderPage::BuildActionSection() {
-    auto* container = new QWidget(this);
-    auto* v = new QVBoxLayout(container);
-    v->setContentsMargins(0, 4, 0, 0);
-    v->setSpacing(10);
-
-    start_cancel_btn_ = new QPushButton(QStringLiteral("\u5F00\u59CB\u8F6C\u7801"), container);
+QWidget* TranscoderPage::BuildStatusCard() {
+    status_card_ = new StatusCard(this);
+    status_label_ = status_card_->headline_label();
+    reveal_btn_ = new QPushButton(QStringLiteral("在文件夹中显示"), status_card_);
+    reveal_btn_->setObjectName(QStringLiteral("SecondaryButton"));
+    reveal_btn_->setFixedHeight(40);
+    reveal_btn_->hide();
+    connect(reveal_btn_, &QPushButton::clicked, this, [this] { shared_ui::RevealInFolder(finished_path_); });
+    start_cancel_btn_ = new QPushButton(QStringLiteral("开始转码"), status_card_);
     start_cancel_btn_->setObjectName(QStringLiteral("PrimaryButton"));
-    start_cancel_btn_->setFixedHeight(38);
+    start_cancel_btn_->setFixedSize(136, 40);
     start_cancel_btn_->setEnabled(false);
-    connect(start_cancel_btn_, &QPushButton::clicked, this,
-            &TranscoderPage::OnStartOrCancelClicked);
-    v->addWidget(start_cancel_btn_);
+    connect(start_cancel_btn_, &QPushButton::clicked, this, &TranscoderPage::OnStartOrCancelClicked);
+    status_card_->AddButton(reveal_btn_);
+    status_card_->AddButton(start_cancel_btn_);
+    status_card_->SetStatus(ui_theme::kSwitchOff, QStringLiteral("尚未开始"), QStringLiteral("先选择要转码的视频"));
 
-    progress_bar_ = new QProgressBar(container);
+    progress_row_ = new QWidget(status_card_);
+    progress_bar_ = new QProgressBar(progress_row_);
     progress_bar_->setRange(0, 100);
     progress_bar_->setTextVisible(false);
-    v->addWidget(progress_bar_);
-
-    status_label_ = new QLabel(QStringLiteral("\u5C1A\u672A\u5F00\u59CB"), container);
-    status_label_->setStyleSheet(QStringLiteral("color: %1;").arg(ui_theme::kTextSecondary.name()));
-    v->addWidget(status_label_);
-
-    return container;
+    auto* layout = new QVBoxLayout(progress_row_);
+    layout->setContentsMargins(ui_theme::kCardPadding, 14, ui_theme::kCardPadding, 14);
+    layout->addWidget(progress_bar_);
+    progress_row_->hide();
+    status_card_->AddRow(progress_row_);
+    return status_card_;
 }
 
 void TranscoderPage::OnBrowseSource() {
-    QString path = QFileDialog::getOpenFileName(
-        this, QStringLiteral("\u9009\u62E9\u8F93\u5165\u6587\u4EF6"), QString(),
+    const QString path = QFileDialog::getOpenFileName(
+        this, QStringLiteral("选择输入文件"), QString(),
         "Video Files (*.mp4 *.avi *.mkv *.mov *.flv *.wmv);;All Files (*)");
-    if (path.isEmpty()) return;
-    source_path_edit_->setText(path);
+    if (!path.isEmpty()) SetSource(path);
+}
 
-    QFileInfo info(path);
-    SetOutputPath(info.dir().filePath(info.completeBaseName() + "_transcoded." +
-                                      container_combo_->currentText()));
+void TranscoderPage::SetSource(const QString& path) {
+    source_zone_->SetFile(path);
+    const QFileInfo info(path);
+    SetOutputPath(info.dir().filePath(info.completeBaseName() + "_transcoded." + container_combo_->currentText()));
     start_cancel_btn_->setEnabled(true);
+    progress_row_->hide();
+    reveal_btn_->hide();
+    status_card_->SetStatus(ui_theme::kSuccess, QStringLiteral("准备就绪"));
 }
 
 void TranscoderPage::OnContainerChanged(int /*index*/) {
@@ -331,19 +289,18 @@ void TranscoderPage::OnQualityPresetChanged(int index) {
 
 void TranscoderPage::OnRateControlModeChanged(int index) {
     bool is_bitrate = (index == 1);
-    advanced_form_->setRowVisible(crf_spin_, !is_bitrate);
-    advanced_form_->setRowVisible(bitrate_spin_, is_bitrate);
+    crf_spin_->setVisible(!is_bitrate);
+    bitrate_spin_->setVisible(is_bitrate);
+    // 目标码率：
+    rate_value_label_->setText(is_bitrate ? QStringLiteral("\u76EE\u6807\u7801\u7387\uFF1A")
+                                          : QStringLiteral("CRF\uFF1A"));
 }
 
 void TranscoderPage::OnAdvancedToggled() {
     bool now_visible = !advanced_body_->isVisible();
     advanced_body_->setVisible(now_visible);
-    advanced_chevron_->SetCustomIcon(
-        LoadSvgIcon(now_visible ? QStringLiteral(":/icons/chevron_down.svg")
-                                : QStringLiteral(":/icons/chevron_right.svg"),
-                    16));
-    advanced_chevron_->SetIconKind(now_visible ? IconButton::IconKind::kChevronDown
-                                               : IconButton::IconKind::kChevronRight);
+    advanced_chevron_->SetIcon(now_visible ? QStringLiteral(":/icons/chevron_down.svg")
+                                           : QStringLiteral(":/icons/chevron_right.svg"));
 }
 
 mvp::TranscodeOptions TranscoderPage::BuildOptionsFromUi() const {
@@ -401,7 +358,7 @@ void TranscoderPage::SetRunningState(bool running) {
     start_cancel_btn_->setText(running ? QStringLiteral("\u53D6\u6D88")
                                        : QStringLiteral("\u5F00\u59CB\u8F6C\u7801"));
     start_cancel_btn_->setEnabled(true);
-    browse_source_btn_->setEnabled(!running);
+    source_zone_->SetLocked(running);
     browse_output_btn_->setEnabled(!running);
     container_combo_->setEnabled(!running);
     video_encoder_combo_->setEnabled(!running);
@@ -417,7 +374,7 @@ void TranscoderPage::OnStartOrCancelClicked() {
         return;
     }
 
-    const QString source = source_path_edit_->text();
+    const QString source = source_zone_->path();
     const QString output = output_path_edit_->text();
     if (!ConfirmOutput(source, output)) return;
 
@@ -434,8 +391,11 @@ void TranscoderPage::OnStartOrCancelClicked() {
             this, [this, run, result] { HandleCompletion(run, result); }, Qt::QueuedConnection);
     });
 
+    finished_path_ = output;
     progress_bar_->setValue(0);
-    status_label_->setText(QStringLiteral("\u8F6C\u7801\u4E2D..."));
+    progress_row_->show();
+    reveal_btn_->hide();
+    status_card_->SetStatus(ui_theme::kAccent, QStringLiteral("转码中..."), QStringLiteral("0%"));
     SetRunningState(true);
     // Failed Start and Cancel also post completion. Only that notification
     // restores the controls, even when the callback was synchronous.
@@ -448,6 +408,8 @@ void TranscoderPage::OnStartOrCancelClicked() {
 void TranscoderPage::HandleProgress(quint64 run, double percent) {
     if (!running_ || run != run_id_) return;
     progress_bar_->setValue(qRound(percent));
+    status_card_->SetStatus(ui_theme::kAccent, QStringLiteral("转码中..."),
+                            QStringLiteral("%1%").arg(progress_bar_->value()));
 }
 
 void TranscoderPage::HandleCompletion(quint64 run, mvp::TranscodeResult result) {
@@ -456,14 +418,15 @@ void TranscoderPage::HandleCompletion(quint64 run, mvp::TranscodeResult result) 
     switch (result) {
         case mvp::TranscodeResult::kSucceeded:
             progress_bar_->setValue(100);
-            status_label_->setText(QStringLiteral("\u8F6C\u7801\u6210\u529F"));
+            reveal_btn_->show();
+            status_card_->SetStatus(ui_theme::kSuccess, QStringLiteral("转码成功"),
+                                    QDir::toNativeSeparators(finished_path_));
             break;
         case mvp::TranscodeResult::kCancelled:
-            status_label_->setText(QStringLiteral("\u5DF2\u53D6\u6D88"));
+            status_card_->SetStatus(ui_theme::kSwitchOff, QStringLiteral("已取消"));
             break;
         case mvp::TranscodeResult::kFailed:
-            status_label_->setText(
-                QStringLiteral("\u8F6C\u7801\u5931\u8D25\uFF0C\u8BF7\u67E5\u770B\u65E5\u5FD7"));
+            status_card_->SetStatus(ui_theme::kDanger, QStringLiteral("转码失败"), QStringLiteral("请查看日志"));
             break;
     }
 }

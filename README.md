@@ -211,7 +211,7 @@ src/
 │   ├── video/      #   L1 视频算法与输出：pixel_ops、RGBA 转换、SDL3 渲染
 │   ├── gpu/        #   L1 GPU 设备抽象 + D3D11 实现（特效 pass、硬件帧呈现、录屏色彩转换）
 │   ├── capture/    #   L1 采集设备抽象 + 平台实现（屏幕、音频、摄像头）
-│   ├── probe/      #   L1 独立探测：SourceProbe、ContainerProbe
+│   ├── probe/      #   L1 独立探测：SourceProbe、ContainerProbe、VideoThumbnail
 │   ├── graph/      #   L2 MediaGraph 核心：Node, Port, Link, MediaBuffer, MediaFormat
 │   ├── nodes/      #   L3 具体节点：Demux/Decoder/Encoder/Mux、Sink、特效、采集源、混音、合成
 │   ├── player/     #   L4 MediaPlayer 外观（含 EffectManager）
@@ -227,6 +227,11 @@ src/
 │   ├── effect_panel.cc/h      #   特效面板
 │   ├── navigation_bar.cc/h    #   导航栏
 │   ├── title_bar.cc/h         #   标题栏
+│   ├── form_layout.cc/h       #   表单页布局：居中内容列、分区、对齐栅格
+│   ├── card / setting_row / toggle_switch / param_slider   #   通用控件：卡片、设置行、开关、参数滑块
+│   ├── status_card / mode_tile / elided_label              #   通用控件：状态卡片、图标选项、省略文本
+│   ├── media_preview_loader / thumbnail_button             #   后台读取视频缩略图与信息
+│   ├── recent_recordings / source_drop_zone                #   最近录制列表、转码输入拖放区
 │   └── ...                    #   其他 UI 组件
 └── tools/          # 命令行工具
     └── transcode_cli/         # 转码 CLI (mvp_transcode_cli)
@@ -235,7 +240,7 @@ include/mvp/        # 公开头文件（库使用者可见）
 ├── media_player.h
 ├── transcoder.h
 ├── transcode_options.h
-├── source_info.h / source_probe.h
+├── source_info.h / source_probe.h / video_thumbnail.h
 ├── effect_types.h
 └── logging.h               # export.h 由 CMake 生成到 <build>/generated/include/mvp/
 

@@ -46,6 +46,8 @@ class PlayerPage : public QWidget {
     QString FormatTime(double seconds) const;
     /// Updates controls when the player changed state on its own (EOS, error).
     void OnStateChanged(mvp::PlaybackState state);
+    /// Shows what a click will do: pause while playing, otherwise play.
+    void ShowPlayButton(bool playing);
 
     VideoWidget* video_widget_{nullptr};
     EffectPanel* effect_panel_{nullptr};

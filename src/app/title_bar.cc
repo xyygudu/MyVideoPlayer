@@ -12,6 +12,10 @@
 #include "icon_button.h"
 #include "app_theme.h"
 
+namespace {
+constexpr int kWindowIconSize = 18;
+}  // namespace
+
 TitleBar::TitleBar(QWidget* parent) : QWidget(parent) {
     setFixedHeight(ui_theme::kTitleBarHeight);
     setAutoFillBackground(true);
@@ -38,13 +42,13 @@ void TitleBar::SetupUi() {
     layout->addWidget(avatar_label_);
     layout->addSpacing(12);
 
-    minimize_button_ = new IconButton(IconButton::IconKind::kMinimize, this);
-    minimize_button_->SetGlyphScale(0.28);
-    maximize_button_ = new IconButton(IconButton::IconKind::kMaximize, this);
-    maximize_button_->SetGlyphScale(0.28);
-    close_button_ = new IconButton(IconButton::IconKind::kClose, this);
-    close_button_->SetGlyphScale(0.28);
-    close_button_->SetCloseStyle(true);
+    using Style = IconButton::Style;
+    minimize_button_ =
+        new IconButton(QStringLiteral(":/icons/window_minimize.svg"), kWindowIconSize, this, Style::kWindow);
+    maximize_button_ =
+        new IconButton(QStringLiteral(":/icons/window_maximize.svg"), kWindowIconSize, this, Style::kWindow);
+    close_button_ =
+        new IconButton(QStringLiteral(":/icons/window_close.svg"), kWindowIconSize, this, Style::kWindowClose);
 
     for (auto* btn : {minimize_button_, maximize_button_, close_button_}) {
         btn->setFixedSize(ui_theme::kWindowButtonWidth, ui_theme::kTitleBarHeight);
@@ -132,6 +136,6 @@ void TitleBar::OnMaximizeRestoreClicked() {
 void TitleBar::OnCloseClicked() { window()->close(); }
 
 void TitleBar::UpdateMaximizeIcon() {
-    maximize_button_->SetIconKind(window()->isMaximized() ? IconButton::IconKind::kRestore
-                                                          : IconButton::IconKind::kMaximize);
+    maximize_button_->SetIcon(window()->isMaximized() ? QStringLiteral(":/icons/window_restore.svg")
+                                                      : QStringLiteral(":/icons/window_maximize.svg"));
 }

@@ -5,24 +5,20 @@
 #include <QString>
 #include <QWidget>
 
-/// A single navigation menu entry: a reserved icon slot (blank until a
-/// real icon is supplied via SetIcon — see ui_theme::kNavIconSize) followed
-/// by a text label, with a selected accent bar + tint and a hover tint.
-/// All items (top-level "主页" and quick-access "播放器"/"转码器") share
-/// the same left indent so their icons/text columns line up.
+/// A single navigation menu entry: an icon followed by a text label, with a
+/// hover tint; when selected, an accent bar and tint, with icon and text in
+/// the accent color. All items share the same left indent so their icon and
+/// text columns line up.
 class NavItem : public QWidget {
     Q_OBJECT
 
   public:
-    explicit NavItem(const QString& text, QWidget* parent = nullptr);
+    /// `icon_path`: SVG resource drawn with currentColor.
+    NavItem(const QString& icon_path, const QString& text, QWidget* parent = nullptr);
 
     void SetSelected(bool selected);
     bool IsSelected() const { return selected_; }
 
-    /// Sets the icon drawn in the reserved icon slot. Passing a null QIcon
-    /// (the default) leaves the slot blank but still reserves its space,
-    /// so alignment doesn't shift once real icons are supplied later.
-    void SetIcon(const QIcon& icon);
 
   signals:
     void Clicked();
@@ -36,6 +32,7 @@ class NavItem : public QWidget {
   private:
     QString text_;
     QIcon icon_;
+    QIcon selected_icon_;
     bool selected_{false};
 };
 

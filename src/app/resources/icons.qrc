@@ -1,25 +1,35 @@
 <RCC>
     <qresource prefix="/">
-        <file>icons/chevron_up.svg</file>
         <file>icons/app_logo.svg</file>
+        <file>icons/capture_region.svg</file>
+        <file>icons/capture_screen.svg</file>
+        <file>icons/capture_window.svg</file>
         <file>icons/chevron_down.svg</file>
         <file>icons/chevron_right.svg</file>
+        <file>icons/chevron_up.svg</file>
         <file>icons/converter.svg</file>
-        <file>icons/file_open.svg</file>
+        <file>icons/folder.svg</file>
         <file>icons/home.svg</file>
         <file>icons/pause.svg</file>
         <file>icons/play.svg</file>
         <file>icons/player.svg</file>
+        <file>icons/record_dot.svg</file>
         <file>icons/recorder.svg</file>
         <file>icons/settings.svg</file>
         <file>icons/skip_next.svg</file>
         <file>icons/skip_prev.svg</file>
+        <file>icons/spin_down_disabled.svg</file>
         <file>icons/spin_down.svg</file>
         <file>icons/spin_up.svg</file>
         <file>icons/stop.svg</file>
+        <file>icons/video_file.svg</file>
         <file>icons/volume.svg</file>
-        <file>images/logo.png</file>
+        <file>icons/window_close.svg</file>
+        <file>icons/window_maximize.svg</file>
+        <file>icons/window_minimize.svg</file>
+        <file>icons/window_restore.svg</file>
         <file>images/player_cover.png</file>
+        <file>images/recorder_cover.png</file>
         <file>images/trancoder_cover.png</file>
     </qresource>
 </RCC>

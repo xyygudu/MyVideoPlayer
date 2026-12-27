@@ -15,11 +15,13 @@ class QLabel;
 class QPushButton;
 class QRadioButton;
 class QSettings;
+class QStackedWidget;
 class RegionSelector;
 
 /// "录制区域": record a whole monitor, a region picked on screen, or a
-/// window (followed when it moves). While the region is being picked the
-/// main window steps aside so it does not cover the desktop.
+/// window (followed when it moves). Tiles choose between them; below, the
+/// details of the choice. While the region is being picked the main window
+/// steps aside so it does not cover the desktop.
 class CaptureAreaSection : public QWidget {
     Q_OBJECT
 
@@ -50,22 +52,24 @@ class CaptureAreaSection : public QWidget {
     void PickingChanged(bool picking);
 
   private:
+    QWidget* BuildTiles();
     QWidget* BuildRegionRow();
     QWidget* BuildWindowRow();
+    void AddDetails(const QString& label, QWidget* field);
     void RefreshMonitors();
     void RefreshWindows();
     void OnRegionPicked(std::optional<mvp::DesktopRect> region);
     void ShowRegion();
-    void UpdateEnabled();
+    void ShowDetails();
 
     QRadioButton* monitor_radio_{nullptr};
     QRadioButton* region_radio_{nullptr};
     QRadioButton* window_radio_{nullptr};
+    QStackedWidget* details_{nullptr};  // One page per mode, in the order of the tiles
     QComboBox* monitor_combo_{nullptr};
     QPushButton* pick_region_button_{nullptr};
     QLabel* region_label_{nullptr};
     QComboBox* window_combo_{nullptr};
-    QPushButton* refresh_windows_button_{nullptr};
     RegionSelector* selector_{nullptr};
 
     std::vector<mvp::MonitorInfo> monitors_;

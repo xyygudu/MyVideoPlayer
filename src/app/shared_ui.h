@@ -14,16 +14,19 @@ class QWidget;
 /// sheet, value formatting and capture exclusion.
 namespace shared_ui {
 
-/// Renders an SVG resource drawn with `currentColor` (see
-/// docs/icon-design-standard.md) into a size x size icon in `color`.
-QIcon LoadSvgIcon(const QString& resource_path, int size, const QColor& color = ui_theme::kTextPrimary);
+/// Loads an SVG resource, with `color` in place of its `currentColor` (see
+/// docs/icon-design-standard.md). The icon is drawn as vectors, so it is
+/// sharp at any size and display scaling.
+QIcon LoadSvgIcon(const QString& resource_path, const QColor& color = ui_theme::kTextPrimary);
 
-/// Bold section title of the form pages.
+/// Section title, styled by FormStyleSheet().
 QLabel* MakeSectionHeader(const QString& text, QWidget* parent);
 
-/// Style sheet of the form pages: inputs, combo and spin boxes, sliders,
-/// progress bars, the primary action button (object name "PrimaryButton")
-/// and secondary buttons ("SecondaryButton").
+/// Style sheet of the form pages and side panels: inputs, combo and spin
+/// boxes, sliders and progress bars, plus these object names. Buttons: the
+/// main action "PrimaryButton" (red with the property danger=true), others
+/// "SecondaryButton", text only "LinkButton". Labels: "SectionHeader",
+/// "StatusHeadline", "RowTitle", "RowNote" and "KeyCap".
 QString FormStyleSheet();
 
 /// Makes the combo boxes, sliders and spin boxes under `root` ignore the
@@ -36,6 +39,9 @@ QString FormatDuration(double seconds);
 
 /// "12.3 MB".
 QString FormatBytes(qint64 bytes);
+
+/// Opens the file manager with `path` selected.
+void RevealInFolder(const QString& path);
 
 /// Keeps a top-level window out of screen captures (Windows 10 2004+), so
 /// the recorder's own overlays never appear in a recording.

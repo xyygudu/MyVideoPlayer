@@ -101,8 +101,8 @@ graph::OutputPort* MediaPlayer::Impl::WireVideoEffects(graph::DecoderNode* vdec)
     graph_->Connect(transform->Outputs()[0], color->Inputs()[0],
                     graph::LinkCapacity::ForFrames(kVideoFrameDepth));
 
-    effect_manager_.Register("transform", "Transform", transform);
-    effect_manager_.Register("color", "Color", color);
+    effect_manager_.Register("transform", "画面变换", transform);
+    effect_manager_.Register("color", "颜色调整", color);
 
     return color->Outputs()[0];
 }

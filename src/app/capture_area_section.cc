@@ -2,7 +2,6 @@
 
 #include <QButtonGroup>
 #include <QComboBox>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -10,10 +9,16 @@
 #include <QRect>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QStackedWidget>
 #include <QTimer>
+#include <QVBoxLayout>
 
 #include <spdlog/spdlog.h>
 
+#include "app_theme.h"
+#include "card.h"
+#include "form_layout.h"
+#include "mode_tile.h"
 #include "region_geometry.h"
 #include "region_selector.h"
 
@@ -44,45 +49,71 @@ QString RegionText(const mvp::DesktopRect& rect) {
 }  // namespace
 
 CaptureAreaSection::CaptureAreaSection(QWidget* parent) : QWidget(parent) {
-    auto* grid = new QGridLayout(this);
-    grid->setContentsMargins(0, 0, 0, 0);
-    grid->setHorizontalSpacing(12);
-    grid->setVerticalSpacing(10);
-    monitor_radio_ = new QRadioButton(QStringLiteral("\u5168\u5C4F"), this);            // 全屏
-    region_radio_ = new QRadioButton(QStringLiteral("\u9009\u5B9A\u533A\u57DF"), this);  // 选定区域
-    window_radio_ = new QRadioButton(QStringLiteral("\u7A97\u53E3"), this);             // 窗口
-    auto* group = new QButtonGroup(this);
+    auto* card = new Card(this);
+    auto* content = new QWidget(card);
+    auto* column = new QVBoxLayout(content);
+    column->setContentsMargins(ui_theme::kCardPadding, ui_theme::kCardPadding, ui_theme::kCardPadding, 14);
+    column->setSpacing(14);
+    column->addWidget(BuildTiles());
+    details_ = new QStackedWidget(content);
     monitor_combo_ = new QComboBox(this);
-    grid->addWidget(monitor_radio_, 0, 0);
-    grid->addWidget(monitor_combo_, 0, 1);
-    grid->addWidget(region_radio_, 1, 0);
-    grid->addWidget(BuildRegionRow(), 1, 1);
-    grid->addWidget(window_radio_, 2, 0);
-    grid->addWidget(BuildWindowRow(), 2, 1);
-    grid->setColumnStretch(1, 1);
-    for (QRadioButton* radio : {monitor_radio_, region_radio_, window_radio_}) {
-        group->addButton(radio);
-        connect(radio, &QRadioButton::toggled, this, [this](bool checked) {
-            UpdateEnabled();
+    AddDetails(QStringLiteral("显示器："), monitor_combo_);
+    AddDetails(QStringLiteral("区域："), BuildRegionRow());
+    AddDetails(QStringLiteral("窗口："), BuildWindowRow());
+    column->addWidget(details_);
+    card->AddRow(content);
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->addWidget(card);
+
+    selector_ = new RegionSelector(this);
+    connect(selector_, &RegionSelector::Selected, this, [this](const mvp::DesktopRect& rect) { OnRegionPicked(rect); });
+    connect(selector_, &RegionSelector::Cancelled, this, [this] { OnRegionPicked(std::nullopt); });
+    monitor_radio_->setChecked(true);
+    Refresh();
+    ShowRegion();
+}
+
+QWidget* CaptureAreaSection::BuildTiles() {
+    auto* tiles = new QWidget(this);
+    monitor_radio_ = new ModeTile(QStringLiteral(":/icons/capture_screen.svg"), QStringLiteral("全屏"), tiles);
+    region_radio_ = new ModeTile(QStringLiteral(":/icons/capture_region.svg"), QStringLiteral("选定区域"), tiles);
+    window_radio_ = new ModeTile(QStringLiteral(":/icons/capture_window.svg"), QStringLiteral("窗口"), tiles);
+    auto* layout = new QHBoxLayout(tiles);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(ui_theme::kFormColumnSpacing);
+    auto* group = new QButtonGroup(this);
+    for (QRadioButton* tile : {monitor_radio_, region_radio_, window_radio_}) {
+        layout->addWidget(tile);
+        group->addButton(tile);
+        connect(tile, &QRadioButton::toggled, this, [this](bool checked) {
+            ShowDetails();
             if (checked) {
                 emit AreaChanged();
             }
         });
     }
-    monitor_radio_->setChecked(true);
+    // Choosing "region" without having one means picking one.
+    connect(region_radio_, &QRadioButton::clicked, this, [this] {
+        if (!region_) PickRegion();
+    });
+    connect(window_radio_, &QRadioButton::clicked, this, &CaptureAreaSection::RefreshWindows);
+    return tiles;
+}
 
-    selector_ = new RegionSelector(this);
-    connect(selector_, &RegionSelector::Selected, this, [this](const mvp::DesktopRect& rect) { OnRegionPicked(rect); });
-    connect(selector_, &RegionSelector::Cancelled, this, [this] { OnRegionPicked(std::nullopt); });
-    Refresh();
-    ShowRegion();
+void CaptureAreaSection::AddDetails(const QString& label, QWidget* field) {
+    auto* page = new QWidget(details_);
+    auto* grid = new form_layout::FormGrid(page);
+    grid->AddRow(new QLabel(label, page), field);
+    details_->addWidget(page);
 }
 
 QWidget* CaptureAreaSection::BuildRegionRow() {
     auto* row = new QWidget(this);
     auto* layout = new QHBoxLayout(row);
     layout->setContentsMargins(0, 0, 0, 0);
-    pick_region_button_ = new QPushButton(QStringLiteral("\u9009\u62E9\u533A\u57DF\u2026"), row);  // 选择区域…
+    layout->setSpacing(ui_theme::kFormColumnSpacing);
+    pick_region_button_ = new QPushButton(QStringLiteral("选择区域…"), row);
     pick_region_button_->setObjectName(QStringLiteral("SecondaryButton"));
     connect(pick_region_button_, &QPushButton::clicked, this, &CaptureAreaSection::PickRegion);
     region_label_ = new QLabel(row);
@@ -95,13 +126,14 @@ QWidget* CaptureAreaSection::BuildWindowRow() {
     auto* row = new QWidget(this);
     auto* layout = new QHBoxLayout(row);
     layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(8);
     window_combo_ = new QComboBox(row);
     window_combo_->setMinimumWidth(260);
-    refresh_windows_button_ = new QPushButton(QStringLiteral("\u5237\u65B0"), row);  // 刷新
-    refresh_windows_button_->setObjectName(QStringLiteral("SecondaryButton"));
-    connect(refresh_windows_button_, &QPushButton::clicked, this, &CaptureAreaSection::RefreshWindows);
+    auto* refresh = new QPushButton(QStringLiteral("刷新"), row);
+    refresh->setObjectName(QStringLiteral("SecondaryButton"));
+    connect(refresh, &QPushButton::clicked, this, &CaptureAreaSection::RefreshWindows);
     layout->addWidget(window_combo_, 1);
-    layout->addWidget(refresh_windows_button_);
+    layout->addWidget(refresh);
     return row;
 }
 
@@ -169,7 +201,6 @@ void CaptureAreaSection::Refresh() {
         region_ = region_geometry::ClampToMonitors(*region_, monitors_).value_or(*region_);
         ShowRegion();
     }
-    UpdateEnabled();
 }
 
 void CaptureAreaSection::RefreshMonitors() {
@@ -249,12 +280,8 @@ void CaptureAreaSection::ShowRegion() {
     region_label_->setText(region_ ? RegionText(*region_) : QStringLiteral("\u5C1A\u672A\u9009\u62E9"));
 }
 
-void CaptureAreaSection::UpdateEnabled() {
-    monitor_combo_->setEnabled(monitor_radio_->isChecked());
-    pick_region_button_->setEnabled(true);
-    region_label_->setEnabled(region_radio_->isChecked());
-    window_combo_->setEnabled(window_radio_->isChecked());
-    refresh_windows_button_->setEnabled(window_radio_->isChecked());
+void CaptureAreaSection::ShowDetails() {
+    details_->setCurrentIndex(region_radio_->isChecked() ? 1 : window_radio_->isChecked() ? 2 : 0);
 }
 
 void CaptureAreaSection::LoadSettings(const QSettings& settings) {

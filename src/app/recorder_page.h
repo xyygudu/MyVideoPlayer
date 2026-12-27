@@ -14,14 +14,17 @@
 class AudioSourceRow;
 class CameraSection;
 class CaptureAreaSection;
+class Card;
 class GlobalHotkeys;
 class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
-class QListWidget;
 class QPushButton;
 class QThread;
+class RecentRecordings;
+class SettingRow;
+class StatusCard;
 
 /// Screen recorder page: what to record (area, picture, sound, camera),
 /// where to save it, start/pause/stop (also through global hotkeys while
@@ -50,13 +53,15 @@ class RecorderPage : public QWidget {
 
   private:
     QWidget* BuildContent();
-    QWidget* BuildActionSection();
+    QWidget* BuildStatusCard();
     QWidget* BuildVideoSection();
+    void AddVideoSwitches(Card* card);
     QWidget* BuildAudioSection();
     QWidget* BuildOutputSection();
-    QWidget* BuildRecentSection();
+    QWidget* BuildFolderRow(QWidget* parent);
     void ConnectController();
     void SetupHotkeys();
+    void ShowHotkeys(bool registered);
     void ProbeEncoders();
     void PopulateEncoders();
 
@@ -65,6 +70,7 @@ class RecorderPage : public QWidget {
     bool BuildOptions(mvp::RecordOptions* options, QString* problem) const;
     QString NextOutputPath() const;
     void OnPhaseChanged(RecordingController::Phase phase);
+    void ShowStartButton(bool idle, bool cancellable);
     void OnStats(const mvp::RecordingStats& stats);
     void OnFinished(const QString& path, mvp::RecordResult result);
     void ReportMissingSources();
@@ -75,9 +81,6 @@ class RecorderPage : public QWidget {
 
     void LoadSettings();
     void SaveSettings() const;
-    void AddRecent(const QString& path);
-    void RefreshRecent();
-    QString SelectedRecent() const;
 
     CaptureAreaSection* area_section_{nullptr};
     QWidget* video_section_{nullptr};
@@ -88,6 +91,7 @@ class RecorderPage : public QWidget {
     QCheckBox* cursor_box_{nullptr};
     QCheckBox* clicks_box_{nullptr};
     QCheckBox* highlights_box_{nullptr};
+    SettingRow* highlights_row_{nullptr};
     AudioSourceRow* system_row_{nullptr};
     AudioSourceRow* mic_row_{nullptr};
     CameraSection* camera_section_{nullptr};
@@ -98,15 +102,17 @@ class RecorderPage : public QWidget {
     QCheckBox* minimize_box_{nullptr};
     QPushButton* start_button_{nullptr};
     QPushButton* pause_button_{nullptr};
-    QLabel* status_label_{nullptr};
+    QPushButton* play_button_{nullptr};
+    StatusCard* status_card_{nullptr};
     QLabel* warning_label_{nullptr};
-    QLabel* hotkey_label_{nullptr};
-    QListWidget* recent_list_{nullptr};
+    QWidget* hotkey_row_{nullptr};
+    RecentRecordings* recent_{nullptr};
 
     RecordingController* controller_{nullptr};
     GlobalHotkeys* hotkeys_{nullptr};
     QPointer<QThread> encoder_probe_;
     std::vector<std::string> probed_encoders_;  // Written by the probe thread before it finishes
+    QString finished_path_;                     // The recording play_button_ plays
     mvp::RecordOptions requested_;              // What the current recording was asked to capture
     bool shutting_down_{false};
 };

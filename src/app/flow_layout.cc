@@ -47,12 +47,13 @@ Qt::Orientations FlowLayout::expandingDirections() const { return {}; }
 bool FlowLayout::hasHeightForWidth() const { return true; }
 
 int FlowLayout::heightForWidth(int width) const {
-    return DoLayout(QRect(0, 0, width, 0), /*test_only=*/true);
+    return DoLayout(QRect(0, 0, width, 0), /*test_only=*/true).height();
 }
 
 void FlowLayout::setGeometry(const QRect& rect) {
     QLayout::setGeometry(rect);
-    DoLayout(rect, /*test_only=*/false);
+    const QSize block = DoLayout(rect, /*test_only=*/true).boundedTo(rect.size());
+    DoLayout(QStyle::alignedRect(Qt::LeftToRight, alignment(), block, rect), /*test_only=*/false);
 }
 
 QSize FlowLayout::sizeHint() const { return minimumSize(); }
@@ -79,20 +80,22 @@ int FlowLayout::SmartSpacing(QStyle::PixelMetric pm) const {
     return static_cast<QLayout*>(parent_object)->spacing();
 }
 
-int FlowLayout::DoLayout(const QRect& rect, bool test_only) const {
+QSize FlowLayout::DoLayout(const QRect& rect, bool test_only) const {
     int left, top, right, bottom;
     getContentsMargins(&left, &top, &right, &bottom);
     QRect effective_rect = rect.adjusted(left, top, -right, -bottom);
+    const int right_edge = effective_rect.x() + effective_rect.width();
     int x = effective_rect.x();
     int y = effective_rect.y();
     int line_height = 0;
+    int used_right = x;
 
     for (QLayoutItem* item : item_list_) {
         int space_x = horizontalSpacing();
         int space_y = verticalSpacing();
 
         int next_x = x + item->sizeHint().width() + space_x;
-        if (next_x - space_x > effective_rect.right() && line_height > 0) {
+        if (next_x - space_x > right_edge && line_height > 0) {
             x = effective_rect.x();
             y = y + line_height + space_y;
             next_x = x + item->sizeHint().width() + space_x;
@@ -103,9 +106,10 @@ int FlowLayout::DoLayout(const QRect& rect, bool test_only) const {
             item->setGeometry(QRect(QPoint(x, y), item->sizeHint()));
         }
 
+        used_right = qMax(used_right, next_x - space_x);
         x = next_x;
         line_height = qMax(line_height, item->sizeHint().height());
     }
 
-    return y + line_height - rect.y() + bottom;
+    return {used_right - rect.x() + right, y + line_height - rect.y() + bottom};
 }

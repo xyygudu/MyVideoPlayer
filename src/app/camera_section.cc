@@ -4,16 +4,21 @@
 
 #include <QCheckBox>
 #include <QComboBox>
-#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPixmap>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QVBoxLayout>
 
 #include <spdlog/spdlog.h>
 
+#include "app_theme.h"
+#include "card.h"
+#include "form_layout.h"
 #include "mvp/camera_preview.h"
+#include "setting_row.h"
+#include "toggle_switch.h"
 
 namespace {
 
@@ -27,15 +32,17 @@ constexpr mvp::OverlayCorner kCorners[] = {mvp::OverlayCorner::kBottomRight, mvp
 }  // namespace
 
 CameraSection::CameraSection(QWidget* parent) : QWidget(parent), preview_(std::make_unique<mvp::CameraPreview>()) {
-    auto* row = new QHBoxLayout(this);
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(16);
-    row->addWidget(BuildControls(), 1);
-    preview_label_ = new QLabel(this);
-    preview_label_->setFixedSize(kPreviewWidth, kPreviewHeight);
-    preview_label_->setAlignment(Qt::AlignCenter);
-    preview_label_->setStyleSheet(QStringLiteral("background: #1F2329; color: #9AA0AA; border-radius: 6px;"));
-    row->addWidget(preview_label_, 0, Qt::AlignTop);
+    auto* card = new Card(this);
+    enabled_box_ = new ToggleSwitch(card);
+    enabled_row_ = new SettingRow(QStringLiteral("叠加摄像头画面"), QString(), enabled_box_, card);
+    card->AddRow(enabled_row_);
+    details_ = BuildDetails();
+    card->AddRow(details_);
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->addWidget(card);
+    connect(enabled_box_, &QCheckBox::toggled, this, &CameraSection::UpdatePreview);
+    connect(device_combo_, &QComboBox::currentIndexChanged, this, &CameraSection::UpdatePreview);
     RefreshDevices();
 }
 
@@ -43,30 +50,39 @@ CameraSection::~CameraSection() {
     preview_.reset();  // Joins the threads that post to this object
 }
 
+QWidget* CameraSection::BuildDetails() {
+    auto* details = new QWidget(this);
+    auto* row = new QHBoxLayout(details);
+    row->setContentsMargins(ui_theme::kCardPadding, ui_theme::kCardPadding, ui_theme::kCardPadding,
+                            ui_theme::kCardPadding);
+    row->setSpacing(ui_theme::kCardPadding);
+    row->addWidget(BuildControls(), 1, Qt::AlignVCenter);
+    preview_label_ = new QLabel(details);
+    preview_label_->setFixedSize(kPreviewWidth, kPreviewHeight);
+    preview_label_->setAlignment(Qt::AlignCenter);
+    preview_label_->setStyleSheet(QStringLiteral("background: #1F2329; color: #9AA0AA; border-radius: 6px;"));
+    row->addWidget(preview_label_);
+    return details;
+}
+
 QWidget* CameraSection::BuildControls() {
     auto* controls = new QWidget(this);
-    auto* form = new QFormLayout(controls);
-    form->setContentsMargins(0, 0, 0, 0);
-    form->setVerticalSpacing(8);
-    enabled_box_ = new QCheckBox(QStringLiteral("\u53E0\u52A0\u6444\u50CF\u5934\u753B\u9762"), controls);  // 叠加摄像头画面
-    form->addRow(enabled_box_);
     device_combo_ = new QComboBox(controls);
-    form->addRow(QStringLiteral("\u6444\u50CF\u5934\uFF1A"), device_combo_);  // 摄像头：
     corner_combo_ = new QComboBox(controls);
-    // 右下角 / 左下角 / 右上角 / 左上角
-    corner_combo_->addItems({QStringLiteral("\u53F3\u4E0B\u89D2"), QStringLiteral("\u5DE6\u4E0B\u89D2"),
-                             QStringLiteral("\u53F3\u4E0A\u89D2"), QStringLiteral("\u5DE6\u4E0A\u89D2")});
-    form->addRow(QStringLiteral("\u4F4D\u7F6E\uFF1A"), corner_combo_);  // 位置：
+    corner_combo_->addItems({QStringLiteral("右下角"), QStringLiteral("左下角"), QStringLiteral("右上角"),
+                             QStringLiteral("左上角")});
     size_combo_ = new QComboBox(controls);
-    // 小 / 中 / 大
-    size_combo_->addItems({QStringLiteral("\u5C0F"), QStringLiteral("\u4E2D"), QStringLiteral("\u5927")});
+    size_combo_->addItems({QStringLiteral("小"), QStringLiteral("中"), QStringLiteral("大")});
     size_combo_->setCurrentIndex(1);
-    form->addRow(QStringLiteral("\u5927\u5C0F\uFF1A"), size_combo_);  // 大小：
-    mirror_box_ = new QCheckBox(QStringLiteral("\u955C\u50CF\u753B\u9762"), controls);  // 镜像画面
+    mirror_box_ = new ToggleSwitch(controls);
+    mirror_box_->setAccessibleName(QStringLiteral("镜像画面"));
     mirror_box_->setChecked(true);
-    form->addRow(mirror_box_);
-    connect(enabled_box_, &QCheckBox::toggled, this, &CameraSection::UpdatePreview);
-    connect(device_combo_, &QComboBox::currentIndexChanged, this, &CameraSection::UpdatePreview);
+
+    auto* grid = new form_layout::FormGrid(controls);
+    grid->AddRow(new QLabel(QStringLiteral("摄像头："), controls), device_combo_);
+    grid->AddHalves(new QLabel(QStringLiteral("位置："), controls), corner_combo_,
+                    new QLabel(QStringLiteral("大小："), controls), size_combo_);
+    grid->AddRow(new QLabel(QStringLiteral("镜像画面："), controls), mirror_box_);
     return controls;
 }
 
@@ -110,22 +126,16 @@ void CameraSection::RefreshDevices() {
     }
     const bool has_cameras = device_combo_->count() > 0;
     enabled_box_->setEnabled(has_cameras);
-    // 未找到摄像头
-    enabled_box_->setToolTip(has_cameras ? QString() : QStringLiteral("\u672A\u627E\u5230\u6444\u50CF\u5934"));
+    enabled_row_->SetNote(has_cameras ? QStringLiteral("在录像的一角显示摄像头画面。") : QStringLiteral("未找到摄像头。"));
     UpdatePreview();
 }
 
 void CameraSection::UpdatePreview() {
     const bool on = enabled_box_->isChecked() && device_combo_->count() > 0;
-    for (QWidget* control : {static_cast<QWidget*>(device_combo_), static_cast<QWidget*>(corner_combo_),
-                             static_cast<QWidget*>(size_combo_), static_cast<QWidget*>(mirror_box_)}) {
-        control->setEnabled(on);
-    }
+    details_->setVisible(on);
     if (!on || !preview_allowed_) {
         StopPreview();
-        // 预览已暂停 / 摄像头未开启
-        preview_label_->setText(on ? QStringLiteral("\u9884\u89C8\u5DF2\u6682\u505C")
-                                   : QStringLiteral("\u6444\u50CF\u5934\u672A\u5F00\u542F"));
+        preview_label_->setText(QStringLiteral("预览已暂停"));
         return;
     }
     const std::string id = device_combo_->currentData().toString().toStdString();

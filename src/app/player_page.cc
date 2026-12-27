@@ -15,14 +15,8 @@
 #include "effect_panel.h"
 #include "icon_button.h"
 #include "app_theme.h"
-#include "shared_ui.h"
 #include "video_widget.h"
 
-namespace {
-
-using shared_ui::LoadSvgIcon;
-
-}  // namespace
 
 namespace {
 
@@ -76,7 +70,9 @@ void PlayerPage::SetupUi() {
     splitter->addWidget(effect_panel_);
     splitter->setStretchFactor(0, 1);
     splitter->setStretchFactor(1, 0);
-    splitter->setSizes({740, 260});
+    splitter->setSizes({720, 280});
+    splitter->setStyleSheet(QStringLiteral("QSplitter::handle { background: %1; border-left: 1px solid %2; }")
+                                .arg(ui_theme::kBgNav.name(), ui_theme::kBorder.name()));
 }
 
 QWidget* PlayerPage::BuildControlBar() {
@@ -84,15 +80,13 @@ QWidget* PlayerPage::BuildControlBar() {
     auto* control_layout = new QHBoxLayout(control_widget);
     control_layout->setContentsMargins(8, 4, 8, 4);
 
-    open_btn_ = new IconButton(IconButton::IconKind::kOpenFolder, control_widget);
+    open_btn_ = new IconButton(QStringLiteral(":/icons/folder.svg"), ui_theme::kIconSize, control_widget);
     open_btn_->setFixedSize(32, 32);
-    open_btn_->SetCustomIcon(LoadSvgIcon(QStringLiteral(":/icons/file_open.svg"), 20));
     connect(open_btn_, &QAbstractButton::clicked, this, &PlayerPage::OnOpenFile);
     control_layout->addWidget(open_btn_);
 
-    play_pause_btn_ = new IconButton(IconButton::IconKind::kPlay, control_widget);
+    play_pause_btn_ = new IconButton(QStringLiteral(":/icons/play.svg"), ui_theme::kIconSize, control_widget);
     play_pause_btn_->setFixedSize(32, 32);
-    play_pause_btn_->SetCustomIcon(LoadSvgIcon(QStringLiteral(":/icons/play.svg"), 20));
     connect(play_pause_btn_, &QAbstractButton::clicked, this, &PlayerPage::OnPlayPause);
     control_layout->addWidget(play_pause_btn_);
 
@@ -129,9 +123,7 @@ void PlayerPage::OpenFile(const QString& filepath) {
     if (player_->Open(filepath.toStdString())) {
         player_->Play();
         video_widget_->SetVideoPlaying(true);
-        play_pause_btn_->SetCustomIcon(
-            LoadSvgIcon(QStringLiteral(":/icons/pause.svg"), 20));
-        play_pause_btn_->SetIconKind(IconButton::IconKind::kPause);
+        ShowPlayButton(/*playing=*/true);
     }
     effect_panel_->RefreshFromPlayer(player_.get());
 }
@@ -140,15 +132,11 @@ void PlayerPage::OnPlayPause() {
     if (player_->IsPlaying()) {
         SPDLOG_INFO("UI: pause");
         player_->Pause();
-        play_pause_btn_->SetCustomIcon(
-            LoadSvgIcon(QStringLiteral(":/icons/play.svg"), 20));
-        play_pause_btn_->SetIconKind(IconButton::IconKind::kPlay);
+        ShowPlayButton(/*playing=*/false);
     } else {
         SPDLOG_INFO("UI: play");
         player_->Play();
-        play_pause_btn_->SetCustomIcon(
-            LoadSvgIcon(QStringLiteral(":/icons/pause.svg"), 20));
-        play_pause_btn_->SetIconKind(IconButton::IconKind::kPause);
+        ShowPlayButton(/*playing=*/true);
     }
 }
 
@@ -199,8 +187,11 @@ void PlayerPage::OnStateChanged(mvp::PlaybackState state) {
     if (state != mvp::PlaybackState::kFinished && state != mvp::PlaybackState::kError) {
         return;  // User-driven transitions already updated the controls.
     }
-    play_pause_btn_->SetCustomIcon(LoadSvgIcon(QStringLiteral(":/icons/play.svg"), 20));
-    play_pause_btn_->SetIconKind(IconButton::IconKind::kPlay);
+    ShowPlayButton(/*playing=*/false);
+}
+
+void PlayerPage::ShowPlayButton(bool playing) {
+    play_pause_btn_->SetIcon(playing ? QStringLiteral(":/icons/pause.svg") : QStringLiteral(":/icons/play.svg"));
 }
 
 QString PlayerPage::FormatTime(double seconds) const {

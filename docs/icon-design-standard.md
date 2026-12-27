@@ -1,59 +1,54 @@
 # SVG 图标设计规范
 
-> 适用于 MyVideoPlayer 项目中的所有功能图标。2026-07-26 定稿。
+> 适用于 MyVideoPlayer 项目中的所有功能图标。2026-12-27 重绘定稿，取代 2026-07-26 版。
 
 ## 文件位置
 
-所有图标：`src/app/resources/icons/`
-资源列表：`src/app/resources/icons.qrc`
-运行时路径：`:/icons/<文件名>.svg`
+- 图标与 logo：`src/app/resources/icons/`，资源列表 `src/app/resources/icons.qrc`
+- 运行时路径：`:/icons/<文件名>.svg`
+- 全套预览：用浏览器打开 `src/app/resources/icons/icon_set_showcase.html`
 
-## viewBox 约定
+## 网格与线条
 
-**一律使用 `viewBox="10 10 80 80"`**
+| 规则 | 值 |
+|------|-----|
+| 画布 | `viewBox="0 0 24 24"`，无例外 |
+| 绘制区 | 含描边在内 2 ~ 22，四周各留 2；主要图形占满其中一个方向 |
+| 描边 | 宽 **2**，`stroke-linecap="round"`、`stroke-linejoin="round"` |
+| 外框圆角 | 半径 **3** |
+| 实心图形 | `play`、`pause`、`stop` 等播放控制用实心；三角形用同色描边做出圆角 |
+| 颜色 | 只用 `currentColor` |
 
-即在 `0 0 100 100` 的基础上统一裁剪 10px 边距，等效 1.25× 放大。
-如果某个图标的元素坐标超出了 10~90 范围，则可适当放宽（如 `5 5 90 90`）。
+所有图标的留白相同，所以同样的尺寸看起来就一样大；不要为单个图标改 `viewBox` 来放大。
 
-> 原因：Logo 设计留白 40-50%，但功能图标需要更紧凑。
-> 80×80 配合 10px 边距，在所有图标形状间保持一致的呼吸空间。
+## 尺寸
 
-## 坐标与描边规则
+图形占画布的 5/6，因此 20px 的图标与 13 ~ 15px 的文字看起来一样高。
 
-| 规则 | 值 | 说明 |
-|------|-----|------|
-| 内容跨度 | **50-65%** of viewBox | 在 80×80 中至少跨越 40-52px |
-| 描边宽度（统一） | **7** | 所有描边类元素统一，无例外 |
-| 填充形状描边 | **4** | 仅用于填充形状外围防锯齿缝隙，不增加视觉宽度 |
-| 圆角连接 | `stroke-linejoin="round"` | 所有路径拐角 |
-| 圆角端点 | `stroke-linecap="round"` | 所有路径端点 |
-| 矩形圆角 | `rx` 最小 3px | 始终使用圆角矩形 |
+| 用途 | 尺寸 | 来源 |
+|------|------|------|
+| 工具按钮（文件夹、播放等） | 20 | `ui_theme::kIconSize` |
+| 导航栏 | 20 | `ui_theme::kNavIconSize` |
+| 窗口按钮、主按钮内、录制工具条 | 18 | 各文件内常量 |
+| 录制区域选项、缩略图占位 | 28 | 各文件内常量 |
+| 左上角 logo | 38 | `ui_theme::kLogoIconSize` |
 
-**填充形状**（如播放三角）：同时使用 `fill="currentColor"` 和 `stroke="currentColor"`。
-描边可以防止小尺寸下抗锯齿产生的缝隙。
+## 加载方式
 
-## 颜色约定
+- `shared_ui::LoadSvgIcon(path[, color])` 返回按矢量绘制的 `QIcon`，任何尺寸和缩放比例下都清晰，禁用态自动变淡。
+- 按钮用 `IconButton(path, icon_size, parent[, style])`，图标严格按 `icon_size` 绘制，与按钮大小无关。
+- 需要随选中状态变色的控件（`NavItem`、`ModeTile`）用不同颜色各加载一份。
 
-| 用途 | SVG 颜色写法 | 加载方式 |
-|------|-------------|---------|
-| QIcon / NavItem / IconButton | `currentColor` | C++ 代码替换为 `kTextPrimary` 或 `kAccent` |
-| QSpinBox / 样式表 `image:` | `#1F2329`（显式） | 样式表无法解析 `currentColor` |
+## 样式表专用图标
 
-样式表专用图标文件命名：`spin_<名称>.svg`（如 `spin_up.svg`）。
+QSpinBox 与 QComboBox 的箭头由样式表加载，不能使用 `currentColor`，单独存为 `spin_<名称>.svg`，颜色写死为 `#1F2329`，禁用态 `spin_<名称>_disabled.svg` 为 `#A9AEB8`。箭头很小，画布裁剪为 `viewBox="4 4 16 16"`，显示为 12px。
 
-## 渲染路径速查
+## Logo
 
-| 用途 | C++ 函数 | 输出 | 颜色转换 |
-|------|---------|------|---------|
-| 导航栏图标 | `CreateNavIcon(path)`（内部调用 `shared_ui::LoadSvgIcon`） | QIcon 18×18 | currentColor → kTextPrimary |
-| 首页卡片缩略图 | `LoadAccentSvg(path, 48)` | QPixmap 48×48 | currentColor → kAccent |
-| IconButton 自定义 | `shared_ui::LoadSvgIcon(path, size[, color])` | QIcon ~16×16 | currentColor → kTextPrimary（或指定颜色，如录屏工具条用白色） |
-| QSpinBox 样式表 | `image: url(...)` in QSS | 10×10 | `#1F2329` 固化 |
+`app_logo.svg`：蓝色渐变圆角方块上的白色工具箱，中间是播放键，对应「音视频工具箱」。画布 `0 0 100 100`，颜色固定。同时用作窗口与任务栏图标。
 
 ## 新增图标步骤
 
-1. 按规范创建 `src/app/resources/icons/<name>.svg`
-2. 将 `<file>icons/<name>.svg</file>` 追加到 `src/app/resources/icons.qrc`
-3. 触碰 `.qrc` 时间戳或删除 `build/src/app/qrc_icons.cpp` 强制 rcc 重新编译
-4. 在 C++ 代码中用合适的辅助函数加载
-5. 如果用于 QSpinBox/QComboBox，额外创建 `spin_<name>.svg`（显式颜色）
+1. 按上述网格创建 `src/app/resources/icons/<name>.svg`
+2. 追加到 `src/app/resources/icons.qrc` 与展示页
+3. 运行 `IconTest`，它会检查每个图标是否超出绘制区

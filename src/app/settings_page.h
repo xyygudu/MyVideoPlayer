@@ -27,10 +27,10 @@ class SettingsPage : public QWidget {
     void hideEvent(QHideEvent* event) override;
 
   private:
-    QWidget* BuildPipelineGroup();
-    QWidget* BuildDiagnosticsGroup();
-    QWidget* BuildLoggingGroup();
-    QWidget* BuildDebugGroup();
+    QWidget* BuildPipelineSection();
+    QWidget* BuildDiagnosticsSection();
+    QWidget* BuildLoggingSection();
+    QWidget* BuildDebugSection();
     void LoadSettings();
     void ApplyPipelineOptions();
     void ApplyLogLevel(int index);
@@ -47,6 +47,8 @@ class SettingsPage : public QWidget {
     QLabel* renderer_label_{nullptr};
     QLabel* frames_label_{nullptr};
     QLabel* position_label_{nullptr};
+    QLabel* duration_label_{nullptr};
+    QLabel* fps_label_{nullptr};
     QComboBox* log_level_combo_{nullptr};
     QCheckBox* console_box_{nullptr};
     QLabel* debug_status_label_{nullptr};

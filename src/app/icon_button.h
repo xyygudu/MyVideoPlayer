@@ -4,47 +4,23 @@
 #include <QAbstractButton>
 #include <QIcon>
 
-/// Custom vector-painted icon button — no image/icon-font assets. Draws a
-/// simple glyph (see IconKind) sized to the button's rect, with distinct
-/// normal/hover/pressed background tints from ui_theme. Used for playback
-/// controls, window chrome buttons, and nav group chevrons.
-///
-/// Optionally accepts an SVG-backed QIcon via SetCustomIcon(); when set, the
-/// button renders the icon instead of the built-in QPainterPath glyph.
+/// Button that shows one SVG icon, with a tint under the mouse. The icon is
+/// drawn exactly `icon_size` pixels large, whatever the size of the button.
 class IconButton : public QAbstractButton {
     Q_OBJECT
 
   public:
-    enum class IconKind {
-        kPlay,
-        kPause,
-        kOpenFolder,
-        kMinimize,
-        kMaximize,
-        kRestore,
-        kClose,
-        kChevronDown,
-        kChevronRight,
+    enum class Style {
+        kTool,         // Dark icon, rounded tint
+        kOnDark,       // White icon, for dark surfaces
+        kWindow,       // Window control: square tint, like the system's
+        kWindowClose,  // The same, red with a white icon under the mouse
     };
 
-    explicit IconButton(IconKind kind, QWidget* parent = nullptr);
+    /// `icon_path`: SVG resource drawn with currentColor.
+    IconButton(const QString& icon_path, int icon_size, QWidget* parent = nullptr, Style style = Style::kTool);
 
-    void SetIconKind(IconKind kind);
-    IconKind GetIconKind() const { return kind_; }
-
-    /// Replaces the built-in QPainterPath glyph with a pre-rendered QIcon
-    /// (e.g. an SVG converted to pixmap). Pass a null QIcon to restore the
-    /// default vector-drawn glyph for the current IconKind.
-    void SetCustomIcon(const QIcon& icon) { custom_icon_ = icon; update(); }
-
-    /// Sets the glyph size as a fraction of the smaller button dimension.
-    /// Default is 0.50 (glyph fills half the button). Window chrome buttons
-    /// (min/max/close) typically use 0.28 to stay compact.
-    void SetGlyphScale(qreal scale) { glyph_scale_ = scale; update(); }
-
-    /// When true, hover/press use ui_theme::kCloseHover instead of
-    /// kHoverTint (used by the window close button).
-    void SetCloseStyle(bool close_style) { close_style_ = close_style; }
+    void SetIcon(const QString& icon_path);
 
     QSize sizeHint() const override;
 
@@ -54,13 +30,13 @@ class IconButton : public QAbstractButton {
     void leaveEvent(QEvent* event) override;
 
   private:
-    void PaintBackground(class QPainter& painter) const;
-    void PaintGlyph(class QPainter& painter, const QRectF& glyph_rect) const;
+    bool Highlighted() const;
+    QColor BackgroundColor() const;
 
-    IconKind kind_;
-    QIcon custom_icon_;
-    qreal glyph_scale_{0.50};
-    bool close_style_{false};
+    const int icon_size_;
+    const Style style_;
+    QIcon icon_;
+    QIcon highlighted_icon_;  // Only for Style::kWindowClose
 };
 
 #endif  // MVP_APP_ICON_BUTTON_H_

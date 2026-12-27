@@ -18,14 +18,12 @@ const QColor kRecordingDot{"#E5484D"};
 const QColor kPausedDot{"#F5A623"};
 constexpr int kDotSize = 10;
 constexpr int kButtonSize = 28;
-constexpr int kIconSize = 14;
+constexpr int kIconSize = 18;
 
-IconButton* MakeButton(IconButton::IconKind kind, const QString& icon, const QString& tip, QWidget* parent) {
-    auto* button = new IconButton(kind, parent);
+IconButton* MakeButton(const QString& icon, const QString& tip, QWidget* parent) {
+    auto* button = new IconButton(icon, kIconSize, parent, IconButton::Style::kOnDark);
     button->setFixedSize(kButtonSize, kButtonSize);
-    button->SetCustomIcon(shared_ui::LoadSvgIcon(icon, kIconSize, Qt::white));
     button->setToolTip(tip);
-    button->setCursor(Qt::PointingHandCursor);
     return button;
 }
 
@@ -50,10 +48,8 @@ RecordingToolbar::RecordingToolbar()
     layout->addSpacing(6);
 
     // 暂停 / 停止 (hotkeys shown by the page's tooltips)
-    pause_button_ = MakeButton(IconButton::IconKind::kPause, QStringLiteral(":/icons/pause.svg"),
-                               QStringLiteral("\u6682\u505C"), this);
-    stop_button_ = MakeButton(IconButton::IconKind::kPause, QStringLiteral(":/icons/stop.svg"),
-                              QStringLiteral("\u505C\u6B62\u5F55\u5236"), this);
+    pause_button_ = MakeButton(QStringLiteral(":/icons/pause.svg"), QStringLiteral("\u6682\u505C"), this);
+    stop_button_ = MakeButton(QStringLiteral(":/icons/stop.svg"), QStringLiteral("\u505C\u6B62\u5F55\u5236"), this);
     connect(pause_button_, &QAbstractButton::clicked, this, &RecordingToolbar::PauseResumeClicked);
     connect(stop_button_, &QAbstractButton::clicked, this, &RecordingToolbar::StopClicked);
     layout->addWidget(pause_button_);
@@ -75,8 +71,7 @@ void RecordingToolbar::SetElapsed(double seconds) { time_label_->setText(shared_
 void RecordingToolbar::SetPaused(bool paused) {
     paused_ = paused;
     // 继续 / 暂停
-    pause_button_->SetCustomIcon(shared_ui::LoadSvgIcon(
-        paused ? QStringLiteral(":/icons/play.svg") : QStringLiteral(":/icons/pause.svg"), kIconSize, Qt::white));
+    pause_button_->SetIcon(paused ? QStringLiteral(":/icons/play.svg") : QStringLiteral(":/icons/pause.svg"));
     pause_button_->setToolTip(paused ? QStringLiteral("\u7EE7\u7EED") : QStringLiteral("\u6682\u505C"));
     update();
 }

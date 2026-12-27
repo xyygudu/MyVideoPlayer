@@ -19,11 +19,13 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QSettings;
+class SettingRow;
 
 /// "摄像头": a picture-in-picture camera overlay for the recording, with a
 /// live preview while allowed (the page is visible and not recording: a
-/// camera usually serves one client at a time). The camera opens and closes
-/// in the background.
+/// camera usually serves one client at a time). Everything but the switch
+/// stays hidden while it is off. The camera opens and closes in the
+/// background.
 class CameraSection : public QWidget {
     Q_OBJECT
 
@@ -44,6 +46,7 @@ class CameraSection : public QWidget {
     void CameraReleased();
 
   private:
+    QWidget* BuildDetails();
     QWidget* BuildControls();
     void UpdatePreview();
     void StartPreview(const std::string& id);
@@ -51,7 +54,9 @@ class CameraSection : public QWidget {
     void ShowFrame(int session, const QImage& image);
     void ShowOpenFailure(int session);
 
+    SettingRow* enabled_row_{nullptr};
     QCheckBox* enabled_box_{nullptr};
+    QWidget* details_{nullptr};
     QComboBox* device_combo_{nullptr};
     QComboBox* corner_combo_{nullptr};
     QComboBox* size_combo_{nullptr};

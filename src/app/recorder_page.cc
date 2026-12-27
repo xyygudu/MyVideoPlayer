@@ -9,19 +9,15 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFont>
-#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListWidget>
-#include <QProcess>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QStyle>
 #include <QThread>
 #include <QVBoxLayout>
 
@@ -31,12 +27,19 @@
 #include "audio_source_row.h"
 #include "camera_section.h"
 #include "capture_area_section.h"
+#include "card.h"
+#include "form_layout.h"
 #include "global_hotkeys.h"
 #include "icon_button.h"
+#include "recent_recordings.h"
+#include "setting_row.h"
 #include "shared_ui.h"
+#include "status_card.h"
+#include "toggle_switch.h"
 
 namespace {
 
+using form_layout::MakeSection;
 using Phase = RecordingController::Phase;
 
 constexpr int kStartStopHotkeyId = 1;
@@ -44,7 +47,6 @@ constexpr int kPauseHotkeyId = 2;
 constexpr int kStartStopKey = 9;  // Ctrl+Shift+F9 (Alt+F9 and Ctrl+Shift+R are often taken)
 constexpr int kPauseKey = 10;     // Ctrl+Shift+F10
 constexpr int kCountdownSeconds = 3;
-constexpr int kMaxRecent = 10;
 constexpr int64_t kAudioBitrate = 160000;
 constexpr int kFrameRates[] = {15, 24, 30, 60};
 constexpr int kQualityCrf[] = {18, 23, 28};  // 高 / 标准 / 省空间
@@ -64,56 +66,23 @@ QString DefaultFolder() {
     return QStandardPaths::writableLocation(QStandardPaths::MoviesLocation) + QStringLiteral("/MyVideoPlayer");
 }
 
-QLabel* MakeNote(const QString& text, QWidget* parent) {
-    auto* note = new QLabel(text, parent);
-    note->setWordWrap(true);
-    note->setStyleSheet(QStringLiteral("color: %1;").arg(ui_theme::kTextSecondary.name()));
-    return note;
+QPushButton* MakeMainButton(const QString& object_name, int width, QWidget* parent) {
+    auto* button = new QPushButton(parent);
+    button->setObjectName(object_name);
+    button->setFixedSize(width, 40);
+    button->setIconSize({18, 18});
+    return button;
 }
-
-QWidget* MakeSection(const QString& title, QWidget* parent, QVBoxLayout** body) {
-    auto* section = new QWidget(parent);
-    *body = new QVBoxLayout(section);
-    (*body)->setContentsMargins(0, 0, 0, 0);
-    (*body)->setSpacing(10);
-    (*body)->addWidget(shared_ui::MakeSectionHeader(title, section));
-    return section;
-}
-
-QFormLayout* MakeForm() {
-    auto* form = new QFormLayout();
-    form->setVerticalSpacing(10);
-    form->setHorizontalSpacing(12);
-    return form;
-}
-
 }  // namespace
 
 RecorderPage::RecorderPage(QWidget* parent) : QWidget(parent) {
-    setAutoFillBackground(true);
-    QPalette pal = palette();
-    pal.setColor(QPalette::Window, ui_theme::kBgContent);
-    setPalette(pal);
-    setStyleSheet(shared_ui::FormStyleSheet());
-
     controller_ = new RecordingController(this);
-    QWidget* content = BuildContent();
-    content->setAutoFillBackground(true);
-    content->setPalette(pal);
-    auto* scroll = new QScrollArea(this);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidget(content);
-    auto* outer = new QVBoxLayout(this);
-    outer->setContentsMargins(0, 0, 0, 0);
-    outer->addWidget(scroll);
-    shared_ui::GuardWheel(content);
+    form_layout::SetUpPage(this, BuildContent());
 
     ConnectController();
     LoadSettings();
     SetupHotkeys();
     ProbeEncoders();
-    RefreshRecent();
     OnPhaseChanged(Phase::kIdle);
 }
 
@@ -127,13 +96,12 @@ RecorderPage::~RecorderPage() {
 QWidget* RecorderPage::BuildContent() {
     auto* content = new QWidget(this);
     auto* column = new QVBoxLayout(content);
-    column->setContentsMargins(ui_theme::kContentPadding, ui_theme::kContentPadding, ui_theme::kContentPadding,
-                               ui_theme::kContentPadding);
-    column->setSpacing(22);
-    column->addWidget(BuildActionSection());
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(ui_theme::kFormSectionSpacing);
+    column->addWidget(BuildStatusCard());
 
     QVBoxLayout* area_body = nullptr;
-    column->addWidget(MakeSection(QStringLiteral("\u5F55\u5236\u533A\u57DF"), content, &area_body));  // 录制区域
+    column->addWidget(MakeSection(QStringLiteral("录制区域"), content, &area_body));
     area_section_ = new CaptureAreaSection(content);
     area_body->addWidget(area_section_);
 
@@ -141,93 +109,85 @@ QWidget* RecorderPage::BuildContent() {
     column->addWidget(BuildAudioSection());
 
     QVBoxLayout* camera_body = nullptr;
-    column->addWidget(MakeSection(QStringLiteral("\u6444\u50CF\u5934"), content, &camera_body));  // 摄像头
+    column->addWidget(MakeSection(QStringLiteral("摄像头"), content, &camera_body));
     camera_section_ = new CameraSection(content);
     camera_body->addWidget(camera_section_);
 
     column->addWidget(BuildOutputSection());
-    column->addWidget(BuildRecentSection());
+    recent_ = new RecentRecordings(content);
+    connect(recent_, &RecentRecordings::PlayRequested, this, &RecorderPage::PlayRequested);
+    column->addWidget(recent_);
     column->addStretch(1);
     return content;
 }
 
-QWidget* RecorderPage::BuildActionSection() {
-    auto* section = new QWidget(this);
-    auto* v = new QVBoxLayout(section);
-    v->setContentsMargins(0, 0, 0, 0);
-    v->setSpacing(8);
-    auto* row = new QHBoxLayout();
-    start_button_ = new QPushButton(section);
-    start_button_->setObjectName(QStringLiteral("PrimaryButton"));
-    start_button_->setFixedHeight(40);
-    connect(start_button_, &QPushButton::clicked, this, &RecorderPage::OnStartStop);
-    pause_button_ = new QPushButton(section);
-    pause_button_->setObjectName(QStringLiteral("SecondaryButton"));
-    pause_button_->setFixedSize(110, 40);
+QWidget* RecorderPage::BuildStatusCard() {
+    status_card_ = new StatusCard(this);
+    pause_button_ = MakeMainButton(QStringLiteral("SecondaryButton"), 96, status_card_);
     connect(pause_button_, &QPushButton::clicked, controller_, &RecordingController::TogglePause);
-    row->addWidget(start_button_, 1);
-    row->addWidget(pause_button_);
-    v->addLayout(row);
+    start_button_ = MakeMainButton(QStringLiteral("PrimaryButton"), 136, status_card_);
+    connect(start_button_, &QPushButton::clicked, this, &RecorderPage::OnStartStop);
+    play_button_ = MakeMainButton(QStringLiteral("SecondaryButton"), 96, status_card_);
+    play_button_->setText(QStringLiteral("播放"));
+    connect(play_button_, &QPushButton::clicked, this, [this] { emit PlayRequested(finished_path_); });
+    status_card_->AddButton(play_button_);
+    status_card_->AddButton(pause_button_);
+    status_card_->AddButton(start_button_);
 
-    status_label_ = new QLabel(section);
-    QFont font = status_label_->font();
-    font.setPointSize(10);
-    status_label_->setFont(font);
-    status_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    v->addWidget(status_label_);
-    warning_label_ = new QLabel(section);
+    warning_label_ = new QLabel(status_card_);
     warning_label_->setWordWrap(true);
+    warning_label_->setContentsMargins(ui_theme::kCardPadding, 10, ui_theme::kCardPadding, 10);
     warning_label_->setStyleSheet(QStringLiteral("color: #C77700;"));
     warning_label_->hide();
-    v->addWidget(warning_label_);
-    hotkey_label_ = MakeNote(QString(), section);
-    v->addWidget(hotkey_label_);
-    return section;
+    status_card_->AddRow(warning_label_);
+
+    hotkey_row_ = new QWidget(status_card_);
+    status_card_->AddRow(hotkey_row_);
+    return status_card_;
 }
 
 QWidget* RecorderPage::BuildVideoSection() {
     QVBoxLayout* body = nullptr;
-    video_section_ = MakeSection(QStringLiteral("\u753B\u9762"), this, &body);  // 画面
-    QFormLayout* form = MakeForm();
-    fps_combo_ = new QComboBox(video_section_);
+    video_section_ = MakeSection(QStringLiteral("画面"), this, &body);
+    auto* card = new Card(video_section_);
+    fps_combo_ = new QComboBox(card);
     for (int fps : kFrameRates) {
         fps_combo_->addItem(QStringLiteral("%1 fps").arg(fps), fps);
     }
     fps_combo_->setCurrentIndex(2);
-    form->addRow(QStringLiteral("\u5E27\u7387\uFF1A"), fps_combo_);  // 帧率：
-    quality_combo_ = new QComboBox(video_section_);
-    // 高（文件较大） / 标准 / 省空间
-    quality_combo_->addItems({QStringLiteral("\u9AD8\uFF08\u6587\u4EF6\u8F83\u5927\uFF09"),
-                              QStringLiteral("\u6807\u51C6"), QStringLiteral("\u7701\u7A7A\u95F4")});
+    quality_combo_ = new QComboBox(card);
+    quality_combo_->addItems({QStringLiteral("高（文件较大）"), QStringLiteral("标准"), QStringLiteral("省空间")});
     quality_combo_->setCurrentIndex(1);
-    form->addRow(QStringLiteral("\u753B\u8D28\uFF1A"), quality_combo_);  // 画质：
-    encoder_combo_ = new QComboBox(video_section_);
+    encoder_combo_ = new QComboBox(card);
     encoder_combo_->addItem(EncoderLabel("libx264"), QStringLiteral("libx264"));
-    form->addRow(QStringLiteral("\u7F16\u7801\u5668\uFF1A"), encoder_combo_);  // 编码器：
-    method_combo_ = new QComboBox(video_section_);
-    // 自动 / 桌面复制（DXGI） / GDI（兼容性好）
-    method_combo_->addItems({QStringLiteral("\u81EA\u52A8"), QStringLiteral("\u684C\u9762\u590D\u5236\uFF08DXGI\uFF09"),
-                             QStringLiteral("GDI\uFF08\u517C\u5BB9\u6027\u597D\uFF09")});
-    // 录制窗口时，「自动」只录窗口本身，不受遮挡影响，但不含它弹出的菜单；其他方式录窗口所在的屏幕区域
-    method_combo_->setToolTip(QStringLiteral(
-        "\u5F55\u5236\u7A97\u53E3\u65F6\uFF0C\u300C\u81EA\u52A8\u300D\u53EA\u5F55\u7A97\u53E3\u672C\u8EAB\uFF0C"
-        "\u4E0D\u53D7\u906E\u6321\u5F71\u54CD\uFF0C\u4F46\u4E0D\u542B\u5B83\u5F39\u51FA\u7684\u83DC\u5355\uFF1B"
-        "\u5176\u4ED6\u65B9\u5F0F\u5F55\u7A97\u53E3\u6240\u5728\u7684\u5C4F\u5E55\u533A\u57DF"));
-    form->addRow(QStringLiteral("\u6355\u83B7\u65B9\u5F0F\uFF1A"), method_combo_);  // 捕获方式：
-    cursor_box_ = new QCheckBox(QStringLiteral("\u5F55\u5236\u9F20\u6807\u6307\u9488"), video_section_);  // 录制鼠标指针
-    cursor_box_->setChecked(true);
-    clicks_box_ = new QCheckBox(QStringLiteral("\u9AD8\u4EAE\u9F20\u6807\u70B9\u51FB"), video_section_);  // 高亮鼠标点击
-    connect(cursor_box_, &QCheckBox::toggled, clicks_box_, &QCheckBox::setEnabled);
-    auto* mouse_row = new QHBoxLayout();
-    mouse_row->addWidget(cursor_box_);
-    mouse_row->addWidget(clicks_box_);
-    mouse_row->addStretch(1);
-    form->addRow(QStringLiteral("\u9F20\u6807\uFF1A"), mouse_row);  // 鼠标：
-    highlights_box_ = new QCheckBox(QStringLiteral("\u4FDD\u7559\u9AD8\u5149\u5C42\u6B21"), video_section_);  // 保留高光层次
-    form->addRow(QStringLiteral("HDR\uFF1A"), highlights_box_);
+    method_combo_ = new QComboBox(card);
+    method_combo_->addItems({QStringLiteral("自动"), QStringLiteral("桌面复制（DXGI）"),
+                             QStringLiteral("GDI（兼容性好）")});
+    method_combo_->setToolTip(QStringLiteral("录制窗口时，「自动」只录窗口本身，不受遮挡影响，但不含它弹出的菜单；"
+                                             "其他方式录窗口所在的屏幕区域"));
     connect(method_combo_, &QComboBox::currentIndexChanged, this, &RecorderPage::UpdateHighlightsBox);
-    body->addLayout(form);
+
+    form_layout::FormGrid* grid = form_layout::AddForm(card);
+    grid->AddHalves(new QLabel(QStringLiteral("帧率："), card), fps_combo_,
+                    new QLabel(QStringLiteral("画质："), card), quality_combo_);
+    grid->AddHalves(new QLabel(QStringLiteral("编码器："), card), encoder_combo_,
+                    new QLabel(QStringLiteral("捕获方式："), card), method_combo_);
+    AddVideoSwitches(card);
+    body->addWidget(card);
     return video_section_;
+}
+
+void RecorderPage::AddVideoSwitches(Card* card) {
+    cursor_box_ = new ToggleSwitch(card);
+    cursor_box_->setChecked(true);
+    clicks_box_ = new ToggleSwitch(card);
+    connect(cursor_box_, &QCheckBox::toggled, clicks_box_, &QCheckBox::setEnabled);
+    highlights_box_ = new ToggleSwitch(card);
+    highlights_row_ = new SettingRow(QStringLiteral("保留 HDR 高光层次"), QString(), highlights_box_, card);
+    card->AddRow(new SettingRow(QStringLiteral("录制鼠标指针"), QString(), cursor_box_, card));
+    card->AddRow(new SettingRow(QStringLiteral("高亮鼠标点击"), QStringLiteral("按下鼠标时在指针处显示标记。"),
+                                clicks_box_, card));
+    card->AddRow(highlights_row_);
 }
 
 void RecorderPage::UpdateHighlightsBox() {
@@ -235,107 +195,74 @@ void RecorderPage::UpdateHighlightsBox() {
     const bool hdr = mvp::CaptureDevices::HasHdrMonitor();
     highlights_box_->setEnabled(hdr && !gdi);
     if (!hdr) {
-        highlights_box_->setToolTip(QStringLiteral("\u6CA1\u6709\u663E\u793A\u5668\u5F00\u542F HDR"));  // 没有显示器开启 HDR
+        highlights_row_->SetNote(QStringLiteral("没有显示器开启 HDR。"));
     } else if (gdi) {
-        highlights_box_->setToolTip(QStringLiteral("GDI \u65B9\u5F0F\u4E0D\u652F\u6301"));  // GDI 方式不支持
+        highlights_row_->SetNote(QStringLiteral("GDI 方式不支持。"));
     } else {
-        // 把 HDR 画面中比白色更亮的部分压缩，保留层次，而不是变成一片白；接近白色的普通内容会稍微变暗。录像仍是普通视频
-        highlights_box_->setToolTip(QStringLiteral(
-            "\u628A HDR \u753B\u9762\u4E2D\u6BD4\u767D\u8272\u66F4\u4EAE\u7684"
-            "\u90E8\u5206\u538B\u7F29\uFF0C\u4FDD\u7559\u5C42\u6B21\uFF0C\u800C\u4E0D\u662F\u53D8\u6210"
-            "\u4E00\u7247\u767D\uFF1B\u63A5\u8FD1\u767D\u8272\u7684\u666E\u901A\u5185\u5BB9\u4F1A\u7A0D"
-            "\u5FAE\u53D8\u6697\u3002\u5F55\u50CF\u4ECD\u662F\u666E\u901A\u89C6\u9891"));
+        highlights_row_->SetNote(QStringLiteral("压缩比白色更亮的部分，而不是变成一片白；接近白色的普通内容会稍微变暗。"
+                                                "录像仍是普通视频。"));
     }
 }
 
 QWidget* RecorderPage::BuildAudioSection() {
     QVBoxLayout* body = nullptr;
-    QWidget* section = MakeSection(QStringLiteral("\u58F0\u97F3"), this, &body);  // 声音
-    system_row_ = new AudioSourceRow(mvp::AudioDeviceKind::kOutput, QStringLiteral("\u7CFB\u7EDF\u58F0\u97F3"),
-                                     true, section);  // 系统声音
-    mic_row_ = new AudioSourceRow(mvp::AudioDeviceKind::kInput, QStringLiteral("\u9EA6\u514B\u98CE"), false,
-                                  section);  // 麦克风
+    QWidget* section = MakeSection(QStringLiteral("声音"), this, &body);
+    auto* card = new Card(section);
+    system_row_ = new AudioSourceRow(mvp::AudioDeviceKind::kOutput, QStringLiteral("系统声音"), true, card);
+    mic_row_ = new AudioSourceRow(mvp::AudioDeviceKind::kInput, QStringLiteral("麦克风"), false, card);
     connect(system_row_, &AudioSourceRow::VolumeChanged, this,
             [this](float volume) { controller_->SetVolume(mvp::AudioSourceKind::kSystemAudio, volume); });
     connect(mic_row_, &AudioSourceRow::VolumeChanged, this,
             [this](float volume) { controller_->SetVolume(mvp::AudioSourceKind::kMicrophone, volume); });
-    body->addWidget(system_row_);
-    body->addWidget(mic_row_);
-    // 系统声音即耳机或扬声器正在播放的声音；音量在录制中也可调整。
-    body->addWidget(MakeNote(QStringLiteral("\u7CFB\u7EDF\u58F0\u97F3\u5373\u8033\u673A\u6216\u626C\u58F0\u5668"
-                                            "\u6B63\u5728\u64AD\u653E\u7684\u58F0\u97F3\uFF1B\u97F3\u91CF\u5728"
-                                            "\u5F55\u5236\u4E2D\u4E5F\u53EF\u8C03\u6574\u3002"),
-                             section));
+    card->AddRow(system_row_);
+    card->AddRow(mic_row_);
+    body->addWidget(card);
+    auto* note = new QLabel(QStringLiteral("系统声音即耳机或扬声器正在播放的声音；音量在录制中也可调整。"), section);
+    note->setObjectName(QStringLiteral("RowNote"));
+    body->addWidget(note);
     return section;
 }
 
 QWidget* RecorderPage::BuildOutputSection() {
     QVBoxLayout* body = nullptr;
-    output_section_ = MakeSection(QStringLiteral("\u8F93\u51FA"), this, &body);  // 输出
-    QFormLayout* form = MakeForm();
-    auto* folder_row = new QHBoxLayout();
-    folder_edit_ = new QLineEdit(output_section_);
-    folder_edit_->setReadOnly(true);
-    auto* browse = new IconButton(IconButton::IconKind::kOpenFolder, output_section_);
-    browse->setFixedSize(30, 30);
-    browse->SetCustomIcon(shared_ui::LoadSvgIcon(QStringLiteral(":/icons/file_open.svg"), 18));
-    connect(browse, &QAbstractButton::clicked, this, [this] {
-        // 选择保存位置
-        const QString folder = QFileDialog::getExistingDirectory(
-            this, QStringLiteral("\u9009\u62E9\u4FDD\u5B58\u4F4D\u7F6E"), folder_edit_->text());
-        if (!folder.isEmpty()) folder_edit_->setText(QDir::toNativeSeparators(folder));
-    });
-    folder_row->addWidget(folder_edit_, 1);
-    folder_row->addWidget(browse);
-    form->addRow(QStringLiteral("\u4FDD\u5B58\u5230\uFF1A"), folder_row);  // 保存到：
-    container_combo_ = new QComboBox(output_section_);
-    container_combo_->addItem(QStringLiteral("MP4\uFF08\u901A\u7528\uFF09"), QStringLiteral("mp4"));  // （通用）
-    // MKV（中断也能保留已录内容）
-    container_combo_->addItem(QStringLiteral("MKV\uFF08\u4E2D\u65AD\u4E5F\u80FD\u4FDD\u7559"
-                                             "\u5DF2\u5F55\u5185\u5BB9\uFF09"),
-                              QStringLiteral("mkv"));
-    form->addRow(QStringLiteral("\u683C\u5F0F\uFF1A"), container_combo_);  // 格式：
-    countdown_box_ = new QCheckBox(QStringLiteral("\u5F00\u59CB\u524D\u5012\u8BA1\u65F6 3 \u79D2"),
-                                   output_section_);  // 开始前倒计时 3 秒
+    output_section_ = MakeSection(QStringLiteral("输出"), this, &body);
+    auto* card = new Card(output_section_);
+    container_combo_ = new QComboBox(card);
+    container_combo_->addItem(QStringLiteral("MP4（通用）"), QStringLiteral("mp4"));
+    container_combo_->addItem(QStringLiteral("MKV（中断也能保留已录内容）"), QStringLiteral("mkv"));
+    form_layout::FormGrid* grid = form_layout::AddForm(card);
+    grid->AddRow(new QLabel(QStringLiteral("保存到："), card), BuildFolderRow(card));
+    grid->AddHalves(new QLabel(QStringLiteral("格式："), card), container_combo_);
+
+    countdown_box_ = new ToggleSwitch(card);
     countdown_box_->setChecked(true);
-    minimize_box_ = new QCheckBox(QStringLiteral("\u5F55\u5236\u65F6\u6700\u5C0F\u5316\u672C\u7A97\u53E3"),
-                                  output_section_);  // 录制时最小化本窗口
+    minimize_box_ = new ToggleSwitch(card);
     minimize_box_->setChecked(true);
-    form->addRow(countdown_box_);
-    form->addRow(minimize_box_);
-    body->addLayout(form);
+    card->AddRow(new SettingRow(QStringLiteral("开始前倒计时"), QStringLiteral("点击开始后等待 3 秒再录制。"),
+                                countdown_box_, card));
+    card->AddRow(new SettingRow(QStringLiteral("录制时最小化本窗口"), QString(), minimize_box_, card));
+    body->addWidget(card);
     return output_section_;
 }
 
-QWidget* RecorderPage::BuildRecentSection() {
-    QVBoxLayout* body = nullptr;
-    QWidget* section = MakeSection(QStringLiteral("\u6700\u8FD1\u5F55\u5236"), this, &body);  // 最近录制
-    recent_list_ = new QListWidget(section);
-    recent_list_->setFixedHeight(150);
-    recent_list_->setStyleSheet(QStringLiteral("QListWidget { border: 1px solid %1; border-radius: 6px; }")
-                                    .arg(ui_theme::kBorder.name()));
-    connect(recent_list_, &QListWidget::itemDoubleClicked, this, [this] {
-        if (!SelectedRecent().isEmpty()) emit PlayRequested(SelectedRecent());
+QWidget* RecorderPage::BuildFolderRow(QWidget* parent) {
+    auto* row = new QWidget(parent);
+    folder_edit_ = new QLineEdit(row);
+    folder_edit_->setReadOnly(true);
+    auto* browse = new IconButton(QStringLiteral(":/icons/folder.svg"), ui_theme::kIconSize, row);
+    browse->setFixedSize(32, 32);
+    browse->setToolTip(QStringLiteral("选择保存位置"));
+    connect(browse, &QAbstractButton::clicked, this, [this] {
+        const QString folder =
+            QFileDialog::getExistingDirectory(this, QStringLiteral("选择保存位置"), folder_edit_->text());
+        if (!folder.isEmpty()) folder_edit_->setText(QDir::toNativeSeparators(folder));
     });
-    body->addWidget(recent_list_);
-    auto* buttons = new QHBoxLayout();
-    auto* play = new QPushButton(QStringLiteral("\u64AD\u653E"), section);  // 播放
-    play->setObjectName(QStringLiteral("SecondaryButton"));
-    connect(play, &QPushButton::clicked, this, [this] {
-        if (!SelectedRecent().isEmpty()) emit PlayRequested(SelectedRecent());
-    });
-    auto* reveal = new QPushButton(QStringLiteral("\u5728\u6587\u4EF6\u5939\u4E2D\u663E\u793A"), section);  // 在文件夹中显示
-    reveal->setObjectName(QStringLiteral("SecondaryButton"));
-    connect(reveal, &QPushButton::clicked, this, [this] {
-        if (SelectedRecent().isEmpty()) return;
-        QProcess::startDetached(QStringLiteral("explorer.exe"),
-                                {QStringLiteral("/select,"), QDir::toNativeSeparators(SelectedRecent())});
-    });
-    buttons->addWidget(play);
-    buttons->addWidget(reveal);
-    buttons->addStretch(1);
-    body->addLayout(buttons);
-    return section;
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(8);
+    layout->addWidget(folder_edit_, 1);
+    layout->addWidget(browse);
+    return row;
 }
 
 void RecorderPage::ConnectController() {
@@ -348,9 +275,7 @@ void RecorderPage::ConnectController() {
     connect(controller_, &RecordingController::DevicesFreed, this, &RecorderPage::UpdateCameraPreview);
     connect(controller_, &RecordingController::StartFailed, this, [this] {
         RestoreMainWindow();
-        // 录制启动失败，请查看日志
-        status_label_->setText(
-            QStringLiteral("\u5F55\u5236\u542F\u52A8\u5931\u8D25\uFF0C\u8BF7\u67E5\u770B\u65E5\u5FD7"));
+        status_card_->SetStatus(ui_theme::kDanger, QStringLiteral("录制启动失败"), QStringLiteral("请查看日志"));
     });
     connect(controller_, &RecordingController::StagingRegionEdited, area_section_,
             &CaptureAreaSection::SetRegion);
@@ -373,21 +298,33 @@ void RecorderPage::SetupHotkeys() {
             controller_->TogglePause();
         }
     });
-    // 快捷键：%1 开始/停止，%2 暂停/继续
-    QString text = QStringLiteral("\u5FEB\u6377\u952E\uFF1A%1 \u5F00\u59CB/\u505C\u6B62\uFF0C"
-                                  "%2 \u6682\u505C/\u7EE7\u7EED")
-                       .arg(GlobalHotkeys::Text(kStartStopKey), GlobalHotkeys::Text(kPauseKey));
-    if (!start_ok || !pause_ok) {
-        // （部分被其他程序占用，未生效）
-        text += QStringLiteral("\uFF08\u90E8\u5206\u88AB\u5176\u4ED6\u7A0B\u5E8F\u5360\u7528\uFF0C"
-                               "\u672A\u751F\u6548\uFF09");
-    }
-    hotkey_label_->setText(text);
-    const QString start_key = GlobalHotkeys::Text(kStartStopKey);
+    ShowHotkeys(start_ok && pause_ok);    const QString start_key = GlobalHotkeys::Text(kStartStopKey);
     start_button_->setToolTip(start_key);
     pause_button_->setToolTip(GlobalHotkeys::Text(kPauseKey));
     controller_->SetStartHotkeyHint(
         QStringLiteral("\u5F00\u59CB\u5F55\u5236 (%1)").arg(start_key));
+}
+
+void RecorderPage::ShowHotkeys(bool registered) {
+    auto* layout = new QHBoxLayout(hotkey_row_);
+    layout->setContentsMargins(ui_theme::kCardPadding, 10, ui_theme::kCardPadding, 10);
+    layout->setSpacing(8);
+    const auto add_label = [this, layout](const char* object_name, const QString& text) {
+        auto* label = new QLabel(text, hotkey_row_);
+        label->setObjectName(QLatin1String(object_name));
+        layout->addWidget(label);
+        return label;
+    };
+    add_label("KeyCap", GlobalHotkeys::Text(kStartStopKey));
+    add_label("RowNote", QStringLiteral("开始 / 停止"));
+    layout->addSpacing(12);
+    add_label("KeyCap", GlobalHotkeys::Text(kPauseKey));
+    add_label("RowNote", QStringLiteral("暂停 / 继续"));
+    layout->addStretch(1);
+    if (!registered) {
+        add_label("RowNote", QStringLiteral("部分被其他程序占用，未生效"))
+            ->setStyleSheet(QStringLiteral("color: #C77700;"));
+    }
 }
 
 void RecorderPage::ProbeEncoders() {
@@ -435,7 +372,7 @@ void RecorderPage::StartRecording() {
     QString problem;
     if (!BuildOptions(&options, &problem)) {
         SPDLOG_INFO("UI: cannot record yet: {}", problem.toStdString());
-        status_label_->setText(problem);
+        status_card_->SetStatus(ui_theme::kWarning, QStringLiteral("还不能开始"), problem);
         RestoreMainWindow();
         return;
     }
@@ -497,14 +434,11 @@ QString RecorderPage::NextOutputPath() const {
 void RecorderPage::OnPhaseChanged(Phase phase) {
     const bool idle = phase == Phase::kIdle;
     const bool cancellable = phase == Phase::kCountdown || phase == Phase::kStarting;
-    // 开始录制 / 取消 / 停止录制
-    start_button_->setText(idle ? QStringLiteral("\u5F00\u59CB\u5F55\u5236")
-                                : cancellable ? QStringLiteral("\u53D6\u6D88")
-                                              : QStringLiteral("\u505C\u6B62\u5F55\u5236"));
+    ShowStartButton(idle, cancellable);
     start_button_->setEnabled(phase != Phase::kStopping);
-    pause_button_->setEnabled(phase == Phase::kRecording || phase == Phase::kPaused);
-    // 继续 / 暂停
-    pause_button_->setText(phase == Phase::kPaused ? QStringLiteral("\u7EE7\u7EED") : QStringLiteral("\u6682\u505C"));
+    pause_button_->setVisible(phase == Phase::kRecording || phase == Phase::kPaused);
+    play_button_->hide();  // Until a recording has been saved
+    pause_button_->setText(phase == Phase::kPaused ? QStringLiteral("继续") : QStringLiteral("暂停"));
     for (QWidget* locked : {static_cast<QWidget*>(area_section_), video_section_,
                             static_cast<QWidget*>(camera_section_), output_section_}) {
         locked->setEnabled(idle);
@@ -513,28 +447,42 @@ void RecorderPage::OnPhaseChanged(Phase phase) {
     mic_row_->SetLocked(!idle);
     UpdateCameraPreview();
     if (phase == Phase::kCountdown) {
-        status_label_->setText(QStringLiteral("\u5373\u5C06\u5F00\u59CB\u2026"));  // 即将开始…
+        status_card_->SetStatus(ui_theme::kWarning, QStringLiteral("即将开始…"));
     } else if (phase == Phase::kStarting) {
-        status_label_->setText(QStringLiteral("\u6B63\u5728\u542F\u52A8\u2026"));  // 正在启动…
+        status_card_->SetStatus(ui_theme::kWarning, QStringLiteral("正在启动…"));
     } else if (phase == Phase::kStopping) {
-        status_label_->setText(QStringLiteral("\u6B63\u5728\u4FDD\u5B58\u2026"));  // 正在保存…
+        status_card_->SetStatus(ui_theme::kWarning, QStringLiteral("正在保存…"));
     } else if (idle) {
-        status_label_->setText(QStringLiteral("\u5C31\u7EEA"));  // 就绪; how a recording ended follows
+        status_card_->SetStatus(ui_theme::kSuccess, QStringLiteral("就绪"));  // How a recording ended follows
+    }
+}
+
+void RecorderPage::ShowStartButton(bool idle, bool cancellable) {
+    const bool stops = !idle && !cancellable;
+    // The leading spaces keep the icon off the text.
+    start_button_->setText(idle ? QStringLiteral("  开始录制") : cancellable ? QStringLiteral("取消")
+                                                                             : QStringLiteral("  停止录制"));
+    const QString icon = stops ? QStringLiteral(":/icons/stop.svg") : QStringLiteral(":/icons/record_dot.svg");
+    start_button_->setIcon(cancellable ? QIcon() : shared_ui::LoadSvgIcon(icon, Qt::white));
+    if (start_button_->property("danger").toBool() != stops) {
+        start_button_->setProperty("danger", stops);
+        start_button_->style()->unpolish(start_button_);  // Style sheets do not watch properties
+        start_button_->style()->polish(start_button_);
     }
 }
 
 void RecorderPage::OnStats(const mvp::RecordingStats& stats) {
     system_row_->SetLevel(stats.system_audio_level);
     mic_row_->SetLevel(stats.microphone_level);
-    // 已暂停 / 录制中
-    QString text = controller_->phase() == Phase::kPaused ? QStringLiteral("\u5DF2\u6682\u505C")
-                                                          : QStringLiteral("\u5F55\u5236\u4E2D");
-    text += QStringLiteral("  %1  \u00B7  %2").arg(shared_ui::FormatDuration(stats.elapsed_seconds),
-                                                   shared_ui::FormatBytes(stats.bytes_written));
+    const bool paused = controller_->phase() == Phase::kPaused;
+    QString details = shared_ui::FormatBytes(stats.bytes_written);
     if (stats.frames_dropped > 0) {
-        text += QStringLiteral("  \u00B7  \u4E22\u5E27 %1").arg(stats.frames_dropped);  // 丢帧
+        details += QStringLiteral("  ·  丢帧 %1").arg(stats.frames_dropped);
     }
-    status_label_->setText(text);
+    status_card_->SetStatus(paused ? ui_theme::kWarning : ui_theme::kDanger,
+                            (paused ? QStringLiteral("已暂停  ") : QStringLiteral("录制中  ")) +
+                                shared_ui::FormatDuration(stats.elapsed_seconds),
+                            details);
 }
 
 void RecorderPage::OnFinished(const QString& path, mvp::RecordResult result) {
@@ -542,23 +490,21 @@ void RecorderPage::OnFinished(const QString& path, mvp::RecordResult result) {
     mic_row_->ResetLevel();
     RestoreMainWindow();
     const QFileInfo file(path);
+    const bool saved = file.exists() && file.size() > 0;
     const QString native = QDir::toNativeSeparators(path);
     if (result == mvp::RecordResult::kSucceeded) {
-        status_label_->setText(QStringLiteral("\u5DF2\u4FDD\u5B58\uFF1A%1").arg(native));  // 已保存：
+        status_card_->SetStatus(ui_theme::kSuccess, QStringLiteral("已保存"), native);
     } else if (result == mvp::RecordResult::kDiskFull) {
-        // 磁盘空间不足，已提前停止并保存：
-        status_label_->setText(QStringLiteral("\u78C1\u76D8\u7A7A\u95F4\u4E0D\u8DB3\uFF0C\u5DF2\u63D0\u524D"
-                                              "\u505C\u6B62\u5E76\u4FDD\u5B58\uFF1A%1").arg(native));
-    } else if (file.exists() && file.size() > 0) {
-        // 录制中断，已保存部分内容：
-        status_label_->setText(QStringLiteral("\u5F55\u5236\u4E2D\u65AD\uFF0C\u5DF2\u4FDD\u5B58\u90E8\u5206\u5185\u5BB9"
-                                              "\uFF1A%1").arg(native));
+        status_card_->SetStatus(ui_theme::kWarning, QStringLiteral("磁盘空间不足，已提前停止并保存"), native);
+    } else if (saved) {
+        status_card_->SetStatus(ui_theme::kWarning, QStringLiteral("录制中断，已保存部分内容"), native);
     } else {
-        // 录制失败，请查看日志
-        status_label_->setText(QStringLiteral("\u5F55\u5236\u5931\u8D25\uFF0C\u8BF7\u67E5\u770B\u65E5\u5FD7"));
+        status_card_->SetStatus(ui_theme::kDanger, QStringLiteral("录制失败"), QStringLiteral("请查看日志"));
     }
-    if (file.exists() && file.size() > 0) {
-        AddRecent(path);
+    if (saved) {
+        finished_path_ = path;
+        play_button_->show();
+        recent_->Add(path);
     }
 }
 
@@ -614,7 +560,7 @@ void RecorderPage::showEvent(QShowEvent* event) {
         camera_section_->RefreshDevices();
         camera_section_->SetPreviewAllowed(controller_->DevicesFree());
     }
-    RefreshRecent();
+    recent_->Refresh();
     SyncStagingOverlay();
 }
 
@@ -661,40 +607,4 @@ void RecorderPage::SaveSettings() const {
     settings.setValue("recorder/output/container", container_combo_->currentData().toString());
     settings.setValue("recorder/output/countdown", countdown_box_->isChecked());
     settings.setValue("recorder/output/minimize", minimize_box_->isChecked());
-}
-
-void RecorderPage::AddRecent(const QString& path) {
-    QSettings settings;
-    QStringList recent = settings.value("recorder/recent").toStringList();
-    recent.removeAll(path);
-    recent.prepend(path);
-    while (recent.size() > kMaxRecent) {
-        recent.removeLast();
-    }
-    settings.setValue("recorder/recent", recent);
-    RefreshRecent();
-}
-
-void RecorderPage::RefreshRecent() {
-    recent_list_->clear();
-    for (const QString& path : QSettings().value("recorder/recent").toStringList()) {
-        const QFileInfo info(path);
-        if (!info.exists()) {
-            continue;
-        }
-        const QString text = QStringLiteral("%1    %2    %3")
-                                 .arg(info.fileName(), shared_ui::FormatBytes(info.size()),
-                                      info.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm")));
-        auto* item = new QListWidgetItem(text, recent_list_);
-        item->setData(Qt::UserRole, path);
-        item->setToolTip(QDir::toNativeSeparators(path));
-    }
-    if (recent_list_->count() > 0) {
-        recent_list_->setCurrentRow(0);
-    }
-}
-
-QString RecorderPage::SelectedRecent() const {
-    const QListWidgetItem* item = recent_list_->currentItem();
-    return item ? item->data(Qt::UserRole).toString() : QString();
 }

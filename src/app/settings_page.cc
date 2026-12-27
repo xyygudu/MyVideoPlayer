@@ -8,12 +8,10 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFormLayout>
-#include <QGroupBox>
+#include <QGridLayout>
 #include <QImage>
 #include <QLabel>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QTimer>
@@ -23,8 +21,12 @@
 #include <spdlog/spdlog.h>
 
 #include "app_theme.h"
+#include "card.h"
+#include "form_layout.h"
 #include "mvp/logging.h"
 #include "mvp/media_player.h"
+#include "setting_row.h"
+#include "toggle_switch.h"
 
 namespace {
 
@@ -58,128 +60,143 @@ QString StateName(mvp::PlaybackState state) {
     return {};
 }
 
-QLabel* MakeNote(const QString& text, QWidget* parent) {
-    auto* note = new QLabel(text, parent);
-    note->setWordWrap(true);
-    note->setStyleSheet(QStringLiteral("color: %1;").arg(ui_theme::kTextSecondary.name()));
-    return note;
+QPushButton* MakeButton(const QString& text, QWidget* parent) {
+    auto* button = new QPushButton(text, parent);
+    button->setObjectName(QStringLiteral("SecondaryButton"));
+    return button;
+}
+
+// Adds a small caption with a value below it; returns the value's label.
+QLabel* AddReading(QGridLayout* grid, int row, int column, const QString& caption, QWidget* parent) {
+    auto* name = new QLabel(caption, parent);
+    name->setObjectName(QStringLiteral("RowNote"));
+    auto* value = new QLabel(parent);
+    value->setObjectName(QStringLiteral("RowTitle"));
+    value->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto* cell = new QVBoxLayout();
+    cell->setSpacing(3);
+    cell->addWidget(name);
+    cell->addWidget(value);
+    grid->addLayout(cell, row, column);
+    grid->setColumnStretch(column, 1);
+    return value;
 }
 
 }  // namespace
 
 SettingsPage::SettingsPage(mvp::MediaPlayer* player, QWidget* parent)
     : QWidget(parent), player_(player) {
-    auto* content = new QWidget(this);
-    auto* column = new QVBoxLayout(content);
-    column->setContentsMargins(24, 16, 24, 16);
-    column->setSpacing(12);
-    column->addWidget(BuildPipelineGroup());
-    column->addWidget(BuildDiagnosticsGroup());
-    column->addWidget(BuildLoggingGroup());
-    column->addWidget(BuildDebugGroup());
-    column->addStretch(1);
-
-    auto* scroll = new QScrollArea(this);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidget(content);
-    auto* outer = new QVBoxLayout(this);
-    outer->setContentsMargins(0, 0, 0, 0);
-    outer->addWidget(scroll);
+    auto* column = new QWidget(this);
+    auto* layout = new QVBoxLayout(column);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(ui_theme::kFormSectionSpacing);
+    layout->addWidget(BuildPipelineSection());
+    layout->addWidget(BuildDiagnosticsSection());
+    layout->addWidget(BuildLoggingSection());
+    layout->addWidget(BuildDebugSection());
+    layout->addStretch(1);
+    form_layout::SetUpPage(this, column);
 
     refresh_timer_ = new QTimer(this);
     connect(refresh_timer_, &QTimer::timeout, this, &SettingsPage::RefreshDiagnostics);
     LoadSettings();
 }
 
-QWidget* SettingsPage::BuildPipelineGroup() {
-    auto* group = new QGroupBox(QStringLiteral("\u89E3\u7801\u4E0E\u6E32\u67D3"), this);  // 解码与渲染
-    auto* layout = new QVBoxLayout(group);
-    hw_decode_box_ = new QCheckBox(QStringLiteral("\u786C\u4EF6\u89E3\u7801 (D3D11VA)"), group);  // 硬件解码
-    // 关闭后使用 CPU 软件解码
-    hw_decode_box_->setToolTip(QStringLiteral("\u5173\u95ED\u540E\u4F7F\u7528 CPU \u8F6F\u4EF6\u89E3\u7801"));
-    gpu_effects_box_ = new QCheckBox(QStringLiteral("GPU \u7279\u6548\u5904\u7406"), group);  // GPU 特效处理
-    // 关闭后特效在 CPU 上执行（硬件帧先下载到内存）
-    gpu_effects_box_->setToolTip(QStringLiteral("\u5173\u95ED\u540E\u7279\u6548\u5728 CPU \u4E0A\u6267\u884C"
-                                                "\uFF08\u786C\u4EF6\u5E27\u5148\u4E0B\u8F7D\u5230\u5185\u5B58\uFF09"));
-    zero_copy_box_ = new QCheckBox(QStringLiteral("\u786C\u4EF6\u5E27\u96F6\u62F7\u8D1D\u5448\u73B0"), group);
-    // 关闭后硬件帧先下载到内存，再上传为纹理
-    zero_copy_box_->setToolTip(QStringLiteral("\u5173\u95ED\u540E\u786C\u4EF6\u5E27\u5148\u4E0B\u8F7D\u5230"
-                                              "\u5185\u5B58\uFF0C\u518D\u4E0A\u4F20\u4E3A\u7EB9\u7406"));
+QWidget* SettingsPage::BuildPipelineSection() {
+    QVBoxLayout* body = nullptr;
+    QWidget* section = form_layout::MakeSection(QStringLiteral("解码与渲染"), this, &body);
+    auto* card = new Card(section);
+    hw_decode_box_ = new ToggleSwitch(card);
+    gpu_effects_box_ = new ToggleSwitch(card);
+    zero_copy_box_ = new ToggleSwitch(card);
     for (QCheckBox* box : {hw_decode_box_, gpu_effects_box_, zero_copy_box_}) {
-        layout->addWidget(box);
         connect(box, &QCheckBox::toggled, this, &SettingsPage::ApplyPipelineOptions);
     }
-    // 修改立即生效：已打开的文件会在当前位置重建播放管线。
-    layout->addWidget(MakeNote(QStringLiteral("\u4FEE\u6539\u7ACB\u5373\u751F\u6548\uFF1A\u5DF2\u6253\u5F00"
-                                              "\u7684\u6587\u4EF6\u4F1A\u5728\u5F53\u524D\u4F4D\u7F6E\u91CD"
-                                              "\u5EFA\u64AD\u653E\u7BA1\u7EBF\u3002"),
-                               group));
-    return group;
+    card->AddRow(new SettingRow(QStringLiteral("硬件解码"),
+                                QStringLiteral("用显卡解码视频（D3D11VA）。关闭后使用 CPU 软件解码。"),
+                                hw_decode_box_, card));
+    card->AddRow(new SettingRow(QStringLiteral("GPU 特效处理"),
+                                QStringLiteral("特效直接在显卡上执行。关闭后硬件帧先下载到内存，由 CPU 处理。"),
+                                gpu_effects_box_, card));
+    card->AddRow(new SettingRow(QStringLiteral("硬件帧零拷贝呈现"),
+                                QStringLiteral("解码后的画面直接显示。关闭后先下载到内存，再上传为纹理。"),
+                                zero_copy_box_, card));
+    body->addWidget(card);
+    auto* note = new QLabel(QStringLiteral("修改立即生效：已打开的文件会在当前位置重建播放管线。"), section);
+    note->setObjectName(QStringLiteral("RowNote"));
+    body->addWidget(note);
+    return section;
 }
 
-QWidget* SettingsPage::BuildDiagnosticsGroup() {
-    auto* group = new QGroupBox(QStringLiteral("\u5F53\u524D\u7BA1\u7EBF"), this);  // 当前管线
-    auto* form = new QFormLayout(group);
-    auto add_row = [group, form](const QString& name) {
-        auto* value = new QLabel(group);
-        value->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        form->addRow(name, value);
-        return value;
-    };
-    state_label_ = add_row(QStringLiteral("\u64AD\u653E\u72B6\u6001"));           // 播放状态
-    codec_label_ = add_row(QStringLiteral("\u89C6\u9891\u7F16\u7801"));           // 视频编码
-    decoder_label_ = add_row(QStringLiteral("\u89E3\u7801\u65B9\u5F0F"));         // 解码方式
-    renderer_label_ = add_row(QStringLiteral("\u6E32\u67D3\u540E\u7AEF"));        // 渲染后端
-    frames_label_ = add_row(QStringLiteral("\u5DF2\u5448\u73B0\u5E27\u6570"));    // 已呈现帧数
-    position_label_ = add_row(QStringLiteral("\u64AD\u653E\u4F4D\u7F6E"));        // 播放位置
-    return group;
+QWidget* SettingsPage::BuildDiagnosticsSection() {
+    QVBoxLayout* body = nullptr;
+    QWidget* section = form_layout::MakeSection(QStringLiteral("当前管线"), this, &body);
+    auto* card = new Card(section);
+    auto* readings = new QWidget(card);
+    auto* grid = new QGridLayout(readings);
+    grid->setContentsMargins(ui_theme::kCardPadding, 14, ui_theme::kCardPadding, 14);
+    grid->setHorizontalSpacing(ui_theme::kCardPadding);
+    grid->setVerticalSpacing(16);
+    state_label_ = AddReading(grid, 0, 0, QStringLiteral("播放状态"), readings);
+    codec_label_ = AddReading(grid, 0, 1, QStringLiteral("视频编码"), readings);
+    decoder_label_ = AddReading(grid, 0, 2, QStringLiteral("解码方式"), readings);
+    renderer_label_ = AddReading(grid, 0, 3, QStringLiteral("渲染后端"), readings);
+    frames_label_ = AddReading(grid, 1, 0, QStringLiteral("已呈现帧数"), readings);
+    position_label_ = AddReading(grid, 1, 1, QStringLiteral("播放位置"), readings);
+    duration_label_ = AddReading(grid, 1, 2, QStringLiteral("总时长"), readings);
+    fps_label_ = AddReading(grid, 1, 3, QStringLiteral("帧率"), readings);
+    card->AddRow(readings);
+    body->addWidget(card);
+    return section;
 }
 
-QWidget* SettingsPage::BuildLoggingGroup() {
-    auto* group = new QGroupBox(QStringLiteral("\u65E5\u5FD7"), this);  // 日志
-    auto* form = new QFormLayout(group);
-    log_level_combo_ = new QComboBox(group);
+QWidget* SettingsPage::BuildLoggingSection() {
+    QVBoxLayout* body = nullptr;
+    QWidget* section = form_layout::MakeSection(QStringLiteral("日志"), this, &body);
+    auto* card = new Card(section);
+    log_level_combo_ = new QComboBox(card);
+    log_level_combo_->setFixedWidth(140);
     for (const LogLevelEntry& entry : kLogLevels) {
         log_level_combo_->addItem(QString::fromLatin1(entry.name), static_cast<int>(entry.level));
     }
     connect(log_level_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             &SettingsPage::ApplyLogLevel);
-    form->addRow(QStringLiteral("\u65E5\u5FD7\u7EA7\u522B"), log_level_combo_);  // 日志级别
+    card->AddRow(new SettingRow(QStringLiteral("日志级别"), QStringLiteral("只记录该级别及更严重的日志。"),
+                                log_level_combo_, card));
 
-    console_box_ = new QCheckBox(QStringLiteral("\u8F93\u51FA\u5230\u63A7\u5236\u53F0"), group);  // 输出到控制台
+    console_box_ = new ToggleSwitch(card);
     connect(console_box_, &QCheckBox::toggled, this,
             [](bool enabled) { mvp::logging::SetConsoleLoggingEnabled(enabled); });
-    form->addRow(console_box_);
+    card->AddRow(new SettingRow(QStringLiteral("输出到控制台"), QString(), console_box_, card));
 
     const QString path = QString::fromStdString(mvp::logging::FileLogPath());
-    auto* path_label = new QLabel(path.isEmpty() ? QStringLiteral("\u672A\u542F\u7528")  // 未启用
-                                                 : QDir::toNativeSeparators(path),
-                                  group);
-    path_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    path_label->setWordWrap(true);
-    form->addRow(QStringLiteral("\u65E5\u5FD7\u6587\u4EF6"), path_label);  // 日志文件
-
-    auto* open_dir = new QPushButton(QStringLiteral("\u6253\u5F00\u65E5\u5FD7\u76EE\u5F55"), group);  // 打开日志目录
+    auto* open_dir = MakeButton(QStringLiteral("打开日志目录"), card);
     open_dir->setEnabled(!path.isEmpty());
     connect(open_dir, &QPushButton::clicked, this, [path] {
         QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
     });
-    form->addRow(open_dir);
-    return group;
+    auto* file_row = new SettingRow(QStringLiteral("日志文件"),
+                                    path.isEmpty() ? QStringLiteral("未启用") : QDir::toNativeSeparators(path),
+                                    open_dir, card);
+    file_row->note_label()->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    card->AddRow(file_row);
+    body->addWidget(card);
+    return section;
 }
 
-QWidget* SettingsPage::BuildDebugGroup() {
-    auto* group = new QGroupBox(QStringLiteral("\u8C03\u8BD5"), this);  // 调试
-    auto* layout = new QVBoxLayout(group);
-    // 保存当前帧截图…
-    auto* capture = new QPushButton(QStringLiteral("\u4FDD\u5B58\u5F53\u524D\u5E27\u622A\u56FE\u2026"), group);
+QWidget* SettingsPage::BuildDebugSection() {
+    QVBoxLayout* body = nullptr;
+    QWidget* section = form_layout::MakeSection(QStringLiteral("调试"), this, &body);
+    auto* card = new Card(section);
+    auto* capture = MakeButton(QStringLiteral("保存截图…"), card);
     connect(capture, &QPushButton::clicked, this, &SettingsPage::SaveScreenshot);
-    layout->addWidget(capture, 0, Qt::AlignLeft);
-    debug_status_label_ = MakeNote(QString(), group);
+    auto* row = new SettingRow(QStringLiteral("当前帧截图"), QStringLiteral("把正在显示的画面（含特效）保存为 PNG。"),
+                               capture, card);
+    debug_status_label_ = row->note_label();
     debug_status_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(debug_status_label_);
-    return group;
+    card->AddRow(row);
+    body->addWidget(card);
+    return section;
 }
 
 void SettingsPage::LoadSettings() {
@@ -246,10 +263,9 @@ void SettingsPage::RefreshDiagnostics() {
     }
     renderer_label_->setText(info.renderer.empty() ? none : QString::fromStdString(info.renderer));
     frames_label_->setText(QString::number(info.frames_presented));
-    position_label_->setText(QStringLiteral("%1 / %2 s   %3 fps")
-                                 .arg(player_->CurrentPosition(), 0, 'f', 3)
-                                 .arg(player_->Duration(), 0, 'f', 3)
-                                 .arg(player_->VideoFps(), 0, 'f', 2));
+    position_label_->setText(QStringLiteral("%1 s").arg(player_->CurrentPosition(), 0, 'f', 3));
+    duration_label_->setText(QStringLiteral("%1 s").arg(player_->Duration(), 0, 'f', 3));
+    fps_label_->setText(has_video ? QStringLiteral("%1 fps").arg(player_->VideoFps(), 0, 'f', 2) : none);
 }
 
 void SettingsPage::SaveScreenshot() {

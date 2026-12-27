@@ -6,17 +6,44 @@ to `mvp::TranscodeOptions`, and progress/completion reporting from
 implements (no trim, passthrough, two-pass, or hardware encode entry
 points).
 ## Requirements
+### Requirement: Centered form column
+`TranscoderPage` SHALL lay out its sections in one column that is at most
+`kFormColumnMaxWidth` (720px) wide, centered in the page, with at least 24px
+padding around it. The page SHALL scroll when the column is taller than the
+page; controls SHALL NOT be squashed below their natural height. Fields of all
+sections SHALL share the same left and right edges: file paths span the full
+width, short fields sit two to a row at equal width. The mouse wheel SHALL
+scroll the page instead of changing an unfocused field.
+
+#### Scenario: Maximized window
+- **WHEN** the window is maximized on a 1920px-wide screen
+- **THEN** the column is 720px wide with equal space on both sides
+
+#### Scenario: Advanced settings in the smallest window
+- **WHEN** the window has its minimum size and "高级设置" is expanded
+- **THEN** every control keeps its full height and none overlap
+
 ### Requirement: Source and output file selection
-`TranscoderPage` SHALL provide a source file row (path display + "浏览"
-button opening `QFileDialog::getOpenFileName`) and an output file row (path
-display + "另存为" button opening `QFileDialog::getSaveFileName`,
+`TranscoderPage` SHALL provide a source area (`SourceDropZone`) that takes one
+dropped local file or opens `QFileDialog::getOpenFileName`, and an output file
+row (path display + a button opening `QFileDialog::getSaveFileName`,
 defaulting to the source's directory with a "_transcoded" suffix and the
 container extension chosen below).
 
 #### Scenario: Selecting a source file populates the path
-- **WHEN** the user picks a file via the source "浏览" dialog
-- **THEN** the source path field updates and the "开始转码" button becomes
+- **WHEN** the user picks a file via the source dialog or drops one
+- **THEN** the source area shows its name and the "开始转码" button becomes
   enabled (previously disabled with no source selected)
+
+#### Scenario: Source details appear
+- **WHEN** a source has been selected
+- **THEN** a picture of the video, its duration, size, resolution, frame rate
+  and codecs appear once read on a background thread, without blocking the page
+
+#### Scenario: Unusable drops are refused
+- **WHEN** a folder, several files or a web link is dragged over the source area,
+  or a transcode is running
+- **THEN** the drop is not accepted and the current source stays selected
 
 ### Requirement: Basic parameter panel maps to TranscodeOptions
 The always-visible basic panel SHALL offer: a container/format dropdown
@@ -74,9 +101,11 @@ implementation scope.
 ### Requirement: Start/cancel and progress reporting
 `TranscoderPage` SHALL provide a "开始转码" button that constructs
 `TranscodeOptions` from the current controls and calls
-`Transcoder::SetInput`/`SetOutput`/`Start`, then a progress bar (0-100) and
-status label. While running, the start button SHALL be replaced by a
-"取消" button calling `Transcoder::Cancel()`.
+`Transcoder::SetInput`/`SetOutput`/`Start`, in a status card with a headline,
+a detail line and, once a run has started, a progress bar (0-100). While
+running, the start button SHALL be replaced by a "取消" button calling
+`Transcoder::Cancel()`. After a success the card SHALL show the output path and
+offer "在文件夹中显示".
 
 #### Scenario: Progress bar updates during transcode
 - **WHEN** `Transcoder`'s progress callback reports 42.0

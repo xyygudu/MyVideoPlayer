@@ -7,6 +7,8 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
+#include <QDropEvent>
+#include <QMimeData>
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
@@ -20,6 +22,7 @@
 
 #include "icon_button.h"
 #include "mvp/container_probe.h"
+#include "source_drop_zone.h"
 
 namespace {
 
@@ -35,7 +38,7 @@ void WriteSentinel(const QString& path) {
 }
 
 // Drive the real modal widget inside getOpenFileName/getSaveFileName's event loop.
-void Pick(IconButton* button, const QString& path, const QString& filter = {},
+void Pick(QAbstractButton* button, const QString& path, const QString& filter = {},
           const QString& expected_filter = {}) {
     QTimer timer;
     timer.setSingleShot(true);
@@ -118,7 +121,7 @@ class TranscoderPageTest : public QObject {
         page.show();
         QVERIFY(!page.start_cancel_btn_->isEnabled());
         Pick(page.browse_source_btn_, source);
-        QCOMPARE(page.source_path_edit_->text(), source);
+        QCOMPARE(page.source_zone_->path(), source);
         QCOMPARE(page.output_path_edit_->text(), dir.filePath("clip.v2_transcoded.mp4"));
         QVERIFY(page.start_cancel_btn_->isEnabled());
     }
@@ -135,6 +138,53 @@ class TranscoderPageTest : public QObject {
     }
 
   private slots:
+    // 988x662 is the page's size in the smallest main window.
+    void advancedSettingsAreNotSquashed() {
+        TranscoderPage page;
+        page.resize(988, 662);
+        page.show();
+        page.advanced_chevron_->click();
+        page.rate_control_combo_->setCurrentIndex(1);
+        QCoreApplication::processEvents();
+        QVERIFY(!page.crf_spin_->isVisible());
+        QVERIFY(page.bitrate_spin_->isVisible());
+        QCOMPARE(page.rate_value_label_->text(), QStringLiteral("目标码率："));
+        for (QWidget* field : {static_cast<QWidget*>(page.container_combo_), static_cast<QWidget*>(page.bitrate_spin_),
+                               static_cast<QWidget*>(page.audio_bitrate_spin_)}) {
+            QVERIFY(field->height() >= field->sizeHint().height());
+        }
+    }
+
+    void droppedFileBecomesTheSource() {
+        QTemporaryDir dir;
+        TranscoderPage page;
+        page.show();
+        // Like the system: a drop only follows where the drag was accepted.
+        const auto drop = [&](const QList<QUrl>& urls) {
+            QMimeData data;
+            data.setUrls(urls);
+            QDragEnterEvent enter(QPoint(20, 20), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+            enter.ignore();
+            QCoreApplication::sendEvent(page.source_zone_, &enter);
+            if (!enter.isAccepted()) return false;
+            QDropEvent event(QPointF(20, 20), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(page.source_zone_, &event);
+            return true;
+        };
+        const auto source = dir.filePath("clip.v2.mp4");
+        QVERIFY(QFile::copy(QStringLiteral(MVP_TEST_MEDIA_DIR "/h264_aac_25fps.mp4"), source));
+        QVERIFY(!drop({QUrl::fromLocalFile(dir.path())}));  // A folder
+        QVERIFY(!drop({QUrl("https://example.com/video.mp4")}));
+        QVERIFY(!drop({QUrl::fromLocalFile(source), QUrl::fromLocalFile(source)}));
+        QVERIFY(page.source_zone_->path().isEmpty());
+        QVERIFY(!page.start_cancel_btn_->isEnabled());
+
+        QVERIFY(drop({QUrl::fromLocalFile(source)}));
+        QCOMPARE(page.source_zone_->path(), source);
+        QCOMPARE(page.output_path_edit_->text(), dir.filePath("clip.v2_transcoded.mp4"));
+        QVERIFY(page.start_cancel_btn_->isEnabled());
+    }
+
     void saveAsAndContainerChanges() {
         QTemporaryDir dir;
         TranscoderPage page;
@@ -169,7 +219,7 @@ class TranscoderPageTest : public QObject {
         });
         Pick(page.browse_output_btn_, {}, {}, "MKV (*.mkv)");
         Pick(page.browse_source_btn_, {});
-        QCOMPARE(page.source_path_edit_->text(), dir.filePath("clip.v2.mp4"));
+        QCOMPARE(page.source_zone_->path(), dir.filePath("clip.v2.mp4"));
         QCOMPARE(page.output_path_edit_->text(), dir.filePath("movie.mkv"));
         QCOMPARE(page.container_combo_->currentText(), "mkv");
         QCOMPARE(page.BuildOptionsFromUi().video.codec_name, options.video.codec_name);
@@ -180,7 +230,7 @@ class TranscoderPageTest : public QObject {
         QTemporaryDir dir;
         TranscoderPage page;
         OpenClip(page, dir);
-        const auto source = page.source_path_edit_->text();
+        const auto source = page.source_zone_->path();
         const auto original = ReadFile(source);
         QVERIFY(!original.isEmpty());
         const auto alias = dir.filePath("alias.mp4");

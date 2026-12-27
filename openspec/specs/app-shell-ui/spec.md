@@ -67,19 +67,17 @@ custom-painted via `IconButton`. (Dimensions were reduced from the original
 ### Requirement: Left navigation bar
 The navigation bar SHALL be a 200px-wide fixed-width column spanning the
 full window height, background `kBgNav`. It SHALL contain a 72px logo area
-with a 50×50 app logo icon (loaded from `:/images/logo.png`) and the text
+with a 38×38 app logo (`:/icons/app_logo.svg`) and the text
 "音视频工具箱" at 13pt bold, followed by a vertical menu: "主页" (Home),
 and an expandable "快速访问" group (default expanded) containing "播放器"
 and "转码器" sub-items. Each item is 48px tall. Each nav item SHALL display
-an 18×18px SVG icon in its reserved slot (home.svg / player.svg /
-converter.svg), tinted with `kTextPrimary` at rest, rendered via
-`CreateNavIcon()` which pre-colors the SVG to `kTextPrimary` before
-creating the QIcon pixmap.
+a 20×20px SVG icon (see the app-icons spec), in `kTextPrimary` at rest and in
+`kAccent` while selected.
 
 #### Scenario: Selected item visual state
 - **WHEN** a nav item corresponds to the currently displayed page
 - **THEN** it shows a 3px `kAccent` left bar, `kAccentSoft` background, and
-  `kAccent` text color
+  `kAccent` icon and text color
 
 #### Scenario: Hover visual state
 - **WHEN** the cursor hovers a non-selected nav item
@@ -108,30 +106,20 @@ never destroyed while `MainWindow` is alive. Navigation SHALL only call
   title updates to "播放器"
 
 ### Requirement: Navigation item icons
-Each navigation item in the left bar SHALL display a 18×18px SVG icon in the reserved icon slot, loaded from the application's Qt resource system at `:/icons/<name>.svg`. The icon SHALL be rendered at `kNavItemLeftPadding` (12px) from the left edge, with the text label starting at `icon_left + kNavIconSize + kNavIconTextGap` (38px) to maintain alignment with the existing layout.
+Each navigation item in the left bar SHALL display a 20×20px SVG icon, loaded from the application's Qt resource system at `:/icons/<name>.svg`. The icon SHALL be rendered at `kNavItemLeftPadding` (12px) from the left edge, with the text label starting at `icon_left + kNavIconSize + kNavIconTextGap` (40px).
 
 #### Scenario: Home nav item shows home icon
 - **WHEN** the navigation bar is rendered
-- **THEN** the "主页" item shows the home SVG icon in its 18×18px slot, tinted with `kAccent` when selected and `kTextPrimary` otherwise
+- **THEN** the "主页" item shows the home SVG icon at 20×20px, tinted with `kAccent` when selected and `kTextPrimary` otherwise
 
 #### Scenario: Player nav item shows player icon
 - **WHEN** the navigation bar is rendered
-- **THEN** the "播放器" item shows the player SVG icon in its 18×18px slot
+- **THEN** the "播放器" item shows the player SVG icon at 20×20px
 
 #### Scenario: Transcoder nav item shows converter icon
 - **WHEN** the navigation bar is rendered
-- **THEN** the "转码器" item shows the converter SVG icon in its 18×18px slot
+- **THEN** the "转码器" item shows the converter SVG icon at 20×20px
 
-### Requirement: Home card thumbnail icons
-The two `DashboardCard` widgets on the Home page SHALL use SVG icons as their thumbnail content, rendered at 48×48px centered on the `kAccentSoft` background, replacing the custom `QPainter` lambdas.
-
-#### Scenario: Player card shows player SVG thumbnail
-- **WHEN** the Home page displays the "播放器" card
-- **THEN** the thumbnail area shows the player SVG icon centered on a `kAccentSoft` rounded rectangle background
-
-#### Scenario: Transcoder card shows converter SVG thumbnail
-- **WHEN** the Home page displays the "转码器" card
-- **THEN** the thumbnail area shows the converter SVG icon centered on a `kAccentSoft` rounded rectangle background
 
 ### Requirement: 设置导航项固定在导航栏底部
 NavigationBar SHALL 在伸缩空白之后、导航栏底部提供「设置」项（`settings.svg` 图标），对应 `NavigationBar::Page::kSettings`；MainWindow SHALL 将其路由到常驻的 `SettingsPage`，标题栏显示「设置」。选中态 SHALL 与其他导航项互斥。
@@ -141,7 +129,7 @@ NavigationBar SHALL 在伸缩空白之后、导航栏底部提供「设置」项
 - **THEN** 内容区切换到设置页，标题栏显示「设置」，只有「设置」项处于选中态
 
 ### Requirement: 录屏导航项位于快速访问组
-NavigationBar 的「快速访问」组 SHALL 在「转码器」之后提供「录屏」项（`recorder.svg` 图标：圆角屏幕中央一个实心圆点），对应 `NavigationBar::Page::kRecorder`；MainWindow SHALL 将其路由到常驻的 `RecorderPage`，标题栏显示「录屏」。录屏页请求播放录像时，MainWindow SHALL 切换到播放器页并打开该文件。
+NavigationBar 的「快速访问」组 SHALL 在「转码器」之后提供「录屏」项（`recorder.svg` 图标：显示器中央一个实心圆点），对应 `NavigationBar::Page::kRecorder`；MainWindow SHALL 将其路由到常驻的 `RecorderPage`，标题栏显示「录屏」。录屏页请求播放录像时，MainWindow SHALL 切换到播放器页并打开该文件。
 
 #### Scenario: 打开录屏页
 - **WHEN** 点击导航栏「录屏」

@@ -96,10 +96,47 @@ function(mvp_add_ui_test target name)
   set_tests_properties(${name} PROPERTIES TIMEOUT 90)
 endfunction()
 
+mvp_add_ui_test(mvp_effect_panel_ui_tests EffectPanelTest
+  ui/effect_panel_test.cc
+  "${MVP_APP_DIR}/card.cc"
+  "${MVP_APP_DIR}/effect_panel.cc"
+  "${MVP_APP_DIR}/param_slider.cc"
+  "${MVP_APP_DIR}/setting_row.cc"
+  "${MVP_APP_DIR}/toggle_switch.cc"
+)
+mvp_add_ui_test(mvp_icon_ui_tests IconTest
+  ui/icon_test.cc
+  "${MVP_APP_DIR}/icon_button.cc"
+)
+mvp_add_ui_test(mvp_page_layout_ui_tests PageLayoutTest
+  ui/page_layout_test.cc
+  "${MVP_APP_DIR}/card.cc"
+  "${MVP_APP_DIR}/flow_layout.cc"
+  "${MVP_APP_DIR}/form_layout.cc"
+)
+mvp_add_ui_test(mvp_recent_recordings_ui_tests RecentRecordingsTest
+  ui/recent_recordings_test.cc
+  "${MVP_APP_DIR}/card.cc"
+  "${MVP_APP_DIR}/elided_label.cc"
+  "${MVP_APP_DIR}/form_layout.cc"
+  "${MVP_APP_DIR}/icon_button.cc"
+  "${MVP_APP_DIR}/media_preview_loader.cc"
+  "${MVP_APP_DIR}/recent_recordings.cc"
+  "${MVP_APP_DIR}/recording_row.cc"
+  "${MVP_APP_DIR}/thumbnail_button.cc"
+)
 mvp_add_ui_test(mvp_transcoder_ui_tests TranscoderPageTest
   ui/transcoder_page_test.cc
-  "${MVP_APP_DIR}/transcoder_page.cc"
+  "${MVP_APP_DIR}/card.cc"
+  "${MVP_APP_DIR}/elided_label.cc"
+  "${MVP_APP_DIR}/form_layout.cc"
   "${MVP_APP_DIR}/icon_button.cc"
+  "${MVP_APP_DIR}/media_preview_loader.cc"
+  "${MVP_APP_DIR}/setting_row.cc"
+  "${MVP_APP_DIR}/source_drop_zone.cc"
+  "${MVP_APP_DIR}/status_card.cc"
+  "${MVP_APP_DIR}/thumbnail_button.cc"
+  "${MVP_APP_DIR}/transcoder_page.cc"
 )
 mvp_add_ui_test(mvp_recorder_ui_tests RecordingControllerTest
   ui/recording_controller_test.cc
