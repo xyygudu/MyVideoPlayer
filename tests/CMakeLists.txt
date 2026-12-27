@@ -40,7 +40,10 @@ add_executable(mvp_tests
   "${CMAKE_SOURCE_DIR}/src/app/region_geometry.cc"
 )
 add_dependencies(mvp_tests mvp_test_media)
-target_include_directories(mvp_tests PRIVATE "${CMAKE_SOURCE_DIR}/src/app")
+target_include_directories(mvp_tests PRIVATE
+  "${CMAKE_SOURCE_DIR}/src/app"
+  $<TARGET_PROPERTY:mvp_core_objects,BINARY_DIR>  # Compiled shaders
+)
 target_link_libraries(mvp_tests PRIVATE mvp_core_objects GTest::gtest)
 target_compile_definitions(mvp_tests PRIVATE
   MVP_CORE_STATIC_DEFINE

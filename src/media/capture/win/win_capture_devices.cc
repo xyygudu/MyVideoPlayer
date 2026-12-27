@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "capture/win/audio_endpoints.h"
+#include "capture/win/display_color.h"
 #include "capture/win/media_foundation.h"
 
 namespace mvp {
@@ -58,6 +59,8 @@ std::vector<MonitorInfo> CaptureDevices::Monitors() {
     capture::win::ScopedDpiAwareness dpi;
     return capture::win::EnumerateMonitors();
 }
+
+bool CaptureDevices::HasHdrMonitor() { return capture::win::AnyHdrDisplay(); }
 
 std::vector<WindowInfo> CaptureDevices::Windows() {
     capture::win::ScopedDpiAwareness dpi;

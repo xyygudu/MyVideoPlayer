@@ -13,11 +13,15 @@ struct DisplayColor {
     bool hdr{false};
     /// Linear value of SDR white on an HDR desktop (3.0 = 240 nits).
     float sdr_white{1.0f};
+    /// Linear value up to which highlights are told apart.
+    float peak{1.0f};
 };
 
 /// The current state of monitor `monitor_id` (MonitorInfo::id). The user can
 /// change it at any time; the duplication is lost when that happens.
 DisplayColor QueryDisplayColor(const std::string& monitor_id);
+
+bool AnyHdrDisplay();
 
 }  // namespace mvp::capture::win
 

@@ -53,6 +53,8 @@ struct AudioDeviceInfo {
 class MVP_CORE_EXPORT CaptureDevices {
   public:
     static std::vector<MonitorInfo> Monitors();
+    /// Whether a monitor is in HDR mode now.
+    static bool HasHdrMonitor();
     /// Visible top-level windows with a title, topmost first.
     static std::vector<WindowInfo> Windows();
     /// The window's current bounds; nullopt once it is closed or minimized.

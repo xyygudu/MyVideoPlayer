@@ -62,8 +62,7 @@ bool DuplicationSource::Update(const CaptureTarget& target) {
         const DesktopRect& area = target.Rect();
         picture_.valid = false;
         if (!picture_.image.Prepare(hwctx_->device, area.width, area.height, desc.Format)) return;
-        const DisplayColor& color = duplicator_.Color();
-        picture_.sdr_white = color.hdr ? color.sdr_white : 0.0f;
+        picture_.SetColor(duplicator_.Color());
         const gpu::d3d11::ContextLock lock(hwctx_);
         picture_.valid = CopyDesktopArea(hwctx_->device_context, desktop, desc, monitor_.bounds, area,
                                          picture_.image.texture());

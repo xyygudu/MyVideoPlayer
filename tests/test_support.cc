@@ -10,6 +10,10 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <d3d11_1.h>
+#include <dxgi1_4.h>
+#include <wrl/client.h>
+
 namespace mvp::test {
 namespace {
 
@@ -185,5 +189,54 @@ SolidColorWindow::~SolidColorWindow() {
     DestroyWindow(static_cast<HWND>(hwnd_));
     DeleteObject(static_cast<HBRUSH>(brush_));
 }
+
+HdrBandsWindow::HdrBandsWindow(int x, int y, int width, int height, const std::vector<float>& bands) {
+    const DPI_AWARENESS_CONTEXT previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    HWND hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, x, y,
+                                width, height, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    UpdateWindow(hwnd);
+    hwnd_ = hwnd;
+    drawn_ = Draw(width, height, bands);
+    SetThreadDpiAwarenessContext(previous);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));  // Until it is on screen
+}
+
+// Presenting once is enough: the desktop compositor keeps the picture.
+bool HdrBandsWindow::Draw(int width, int height, const std::vector<float>& bands) {
+    using Microsoft::WRL::ComPtr;
+    DXGI_SWAP_CHAIN_DESC desc{};
+    desc.BufferDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    desc.SampleDesc.Count = 1;
+    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.BufferCount = 2;
+    desc.OutputWindow = static_cast<HWND>(hwnd_);
+    desc.Windowed = TRUE;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    ComPtr<IDXGISwapChain> swap_chain;
+    ComPtr<IDXGISwapChain3> swap_chain3;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<ID3D11DeviceContext1> context1;
+    ComPtr<ID3D11Texture2D> buffer;
+    ComPtr<ID3D11RenderTargetView> target;
+    if (FAILED(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
+                                             D3D11_SDK_VERSION, &desc, &swap_chain, &device, nullptr, &context)) ||
+        FAILED(swap_chain.As(&swap_chain3)) || FAILED(context.As(&context1)) ||
+        FAILED(swap_chain3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709)) ||
+        FAILED(swap_chain->GetBuffer(0, IID_PPV_ARGS(&buffer))) ||
+        FAILED(device->CreateRenderTargetView(buffer.Get(), nullptr, &target))) {
+        return false;
+    }
+    const int count = static_cast<int>(bands.size());
+    for (int i = 0; i < count; ++i) {
+        const float color[4] = {bands[i], bands[i], bands[i], 1.0f};
+        const D3D11_RECT band{width * i / count, 0, width * (i + 1) / count, height};
+        context1->ClearView(target.Get(), color, &band, 1);
+    }
+    return SUCCEEDED(swap_chain->Present(1, 0));
+}
+
+HdrBandsWindow::~HdrBandsWindow() { DestroyWindow(static_cast<HWND>(hwnd_)); }
 
 }  // namespace mvp::test

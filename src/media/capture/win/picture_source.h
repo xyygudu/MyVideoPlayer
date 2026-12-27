@@ -10,6 +10,7 @@
 #include <string>
 
 #include "capture/win/capture_target.h"
+#include "capture/win/display_color.h"
 #include "gpu/d3d11_util.h"
 
 namespace mvp::capture::win {
@@ -41,6 +42,13 @@ struct Picture {
     SourceTexture image;
     bool valid{false};      // False until the first one arrives
     float sdr_white{0.0f};  // Linear value of SDR white; 0: the image is 8-bit sRGB
+    float peak{0.0f};       // DisplayColor::peak; only with sdr_white
+
+    /// Describes the image as one of a display with `color`.
+    void SetColor(const DisplayColor& color) {
+        sdr_white = color.hdr ? color.sdr_white : 0.0f;
+        peak = color.hdr ? color.peak : 0.0f;
+    }
 };
 
 /// One way to get pictures of a capture target into GPU memory. Used on the

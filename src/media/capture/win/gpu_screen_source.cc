@@ -12,6 +12,7 @@
 
 #include "capture/win/capture_target.h"
 #include "capture/win/cursor.h"
+#include "capture/win/desktop_compose.h"
 #include "capture/win/picture_source.h"
 #include "capture/win/screen_grabbers.h"
 #include "gpu/d3d11_render.h"
@@ -23,21 +24,6 @@ namespace mvp::capture::win {
 namespace {
 
 using Microsoft::WRL::ComPtr;
-
-struct ComposeConstants {  // Mirrors cbuffer ComposeConstants (desktop_compose_ps.hlsl)
-    int32_t cursor_origin[2]{};
-    int32_t cursor_size[2]{};
-    int32_t halo_center[2]{};
-    float halo_radius{0.0f};
-    float halo_alpha{0.0f};
-    float halo_color[3]{};
-    float sdr_white{0.0f};
-    float picture_origin[2]{};
-    float picture_size[2]{};
-    float picture_scale{1.0f};
-    float padding[3]{};
-};
-static_assert(sizeof(ComposeConstants) == 80, "cbuffer layout");
 
 /// How a picture of any size fits into the frame: pixel by pixel when there is
 /// room, scaled down otherwise, and centered. Never scaled up.
@@ -239,6 +225,9 @@ ComposeConstants GpuScreenSource::DescribeFrame(bool with_cursor) {
     const Placement place = FitPicture(picture.image, Width(), Height());
     ComposeConstants constants;
     constants.sdr_white = picture.sdr_white;
+    if (options_.compress_highlights && picture.peak > picture.sdr_white) {
+        constants.highlight_peak = picture.peak / picture.sdr_white;
+    }
     constants.picture_origin[0] = static_cast<float>(place.x);
     constants.picture_origin[1] = static_cast<float>(place.y);
     constants.picture_size[0] = static_cast<float>(picture.image.width());

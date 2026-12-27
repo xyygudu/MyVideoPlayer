@@ -69,6 +69,7 @@ class RecorderPage : public QWidget {
     void OnFinished(const QString& path, mvp::RecordResult result);
     void ReportMissingSources();
     void UpdateCameraPreview();
+    void UpdateHighlightsBox();
     void SyncStagingOverlay();
     void RestoreMainWindow();
 
@@ -86,6 +87,7 @@ class RecorderPage : public QWidget {
     QComboBox* method_combo_{nullptr};
     QCheckBox* cursor_box_{nullptr};
     QCheckBox* clicks_box_{nullptr};
+    QCheckBox* highlights_box_{nullptr};
     AudioSourceRow* system_row_{nullptr};
     AudioSourceRow* mic_row_{nullptr};
     CameraSection* camera_section_{nullptr};

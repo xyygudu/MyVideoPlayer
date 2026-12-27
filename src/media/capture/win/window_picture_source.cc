@@ -240,7 +240,8 @@ bool WindowSource::UseFrame(wgc::IDirect3D11CaptureFrame* frame) {
     if (!picture_.image.Prepare(hwctx_->device, static_cast<int>(width), static_cast<int>(height), desc.Format)) {
         return true;
     }
-    picture_.sdr_white = desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? color_.sdr_white : 0.0f;
+    // A frame may still have the format from before HDR was switched.
+    picture_.SetColor(desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? color_ : DisplayColor{});
     const D3D11_BOX box{0, 0, 0, width, height, 1};
     const gpu::d3d11::ContextLock lock(hwctx_);
     hwctx_->device_context->CopySubresourceRegion(picture_.image.texture(), 0, 0, 0, 0, texture.Get(), 0, &box);

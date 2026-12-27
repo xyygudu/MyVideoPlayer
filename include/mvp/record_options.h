@@ -38,6 +38,12 @@ struct VideoCaptureOptions {
     bool capture_cursor{true};
     bool highlight_clicks{false};
     ScreenCaptureMethod method{ScreenCaptureMethod::kAuto};
+    /// On a display in HDR mode: keep detail in what is brighter than white
+    /// (HDR games and videos) instead of clipping it, at the price of colors
+    /// close to white getting a little darker. The video is SDR either way.
+    /// Without effect with kGdi or without RecordOptions::gpu_processing:
+    /// Windows has clipped those pictures already.
+    bool compress_highlights{false};
 };
 
 struct AudioCaptureOptions {

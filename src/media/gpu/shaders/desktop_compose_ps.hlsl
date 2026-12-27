@@ -1,6 +1,7 @@
 // The recorded frame: the captured picture (a part of the desktop, or a
 // window) placed in it and converted to SDR, the click halo and the mouse
 // cursor (capture/win/gpu_screen_source.cc).
+// The constants are mirrored by ComposeConstants (capture/win/desktop_compose.h).
 
 cbuffer ComposeConstants : register(b0) {
     int2 cursor_origin;  // Top-left of the cursor image
@@ -13,7 +14,8 @@ cbuffer ComposeConstants : register(b0) {
     float2 picture_origin;  // Where the picture starts in the frame; black around it
     float2 picture_size;    // Pixels of the picture
     float picture_scale;    // Pixels of the picture per pixel of the frame
-    float3 compose_padding;
+    float highlight_peak;   // Brightest highlight to tell apart, in units of SDR white; 0: clip at SDR white
+    float2 compose_padding;
 };
 
 Texture2D<float4> picture : register(t0);
@@ -25,9 +27,28 @@ struct VsOutput {
     float4 position : SV_Position;
 };
 
-// SDR content keeps its exact code values; HDR highlights clip to white.
+// Makes room for highlights below white: nothing changes up to the knee, and
+// from there an extended Reinhard curve, without a kink, takes highlight_peak
+// to 1. It follows the largest component, so colors keep their hue.
+float3 CompressHighlights(float3 c) {
+    static const float kKnee = 0.6;  // sRGB code 203
+    float brightest = max(c.r, max(c.g, c.b));
+    if (brightest <= kKnee) {
+        return c;
+    }
+    float x = (brightest - kKnee) / (1.0 - kKnee);
+    float peak = (highlight_peak - kKnee) / (1.0 - kKnee);
+    float compressed = kKnee + (1.0 - kKnee) * x * (1.0 + x / (peak * peak)) / (1.0 + x);
+    return c * (compressed / brightest);
+}
+
+// SDR content keeps its exact code values, unless highlights are compressed.
 float3 HdrToSrgb(float3 scene) {
-    float3 c = saturate(scene / sdr_white);
+    float3 c = scene / sdr_white;
+    if (highlight_peak > 0.0) {
+        c = CompressHighlights(c);
+    }
+    c = saturate(c);
     return c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1.0 / 2.4) - 0.055;
 }
 

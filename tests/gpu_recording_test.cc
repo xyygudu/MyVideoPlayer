@@ -21,8 +21,12 @@ extern "C" {
 #include <libavutil/pixfmt.h>
 }
 
+#include "capture/win/desktop_compose.h"
+#include "capture/win/display_color.h"
+#include "capture/win/picture_source.h"
 #include "gpu/d3d11_render.h"
 #include "gpu/gpu_device.h"
+#include "gpu/shaders/kDesktopComposePs.h"
 #include "graph/media_graph.h"
 #include "mvp/capture_devices.h"
 #include "nodes/video_compositor_node.h"
@@ -318,6 +322,123 @@ TEST(GpuScreenSourceTest, DrawsTheCursorLikeGdi) {
         Save(in_memory, "cursor_memory.ppm");
         Save(on_gpu, "cursor_gpu.ppm");
         ADD_FAILURE() << "compare cursor_memory.ppm and cursor_gpu.ppm";
+    }
+}
+
+// --- HDR ---
+
+/// The sRGB code of a linear value.
+double Srgb(double c) {
+    c = std::clamp(c, 0.0, 1.0);
+    return 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * std::pow(c, 1 / 2.4) - 0.055);
+}
+
+struct Linear {
+    float r, g, b;
+};
+
+/// What the compose shader makes of a row of HDR pixels, in units of SDR white.
+std::vector<Rgb> Compose(gpu::GpuDevice* device, const std::vector<Linear>& pixels, float highlight_peak) {
+    constexpr float kSdrWhite = 3.0f;
+    const int width = static_cast<int>(pixels.size());
+    std::vector<float> row;
+    for (const Linear& p : pixels) row.insert(row.end(), {p.r * kSdrWhite, p.g * kSdrWhite, p.b * kSdrWhite, 1.0f});
+    AVD3D11VADeviceContext* hwctx = gpu::d3d11::DeviceHwctx(device->DeviceRef());
+    const D3D11_SUBRESOURCE_DATA data{row.data(), static_cast<UINT>(row.size() * sizeof(float)), 0};
+    capture::win::SourceTexture picture;
+    EXPECT_TRUE(picture.CreateFrom(hwctx->device, width, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, &data));
+    const AVBufferRefPtr pool = gpu::d3d11::CreateRenderFramePool(device->DeviceRef(), AV_PIX_FMT_BGRA, width, 2);
+    AVFramePtr frame;
+    EXPECT_EQ(av_hwframe_get_buffer(pool.get(), frame.get(), 0), 0);
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> view;
+    hwctx->device->CreateRenderTargetView(gpu::d3d11::FrameTexture(frame.get()), nullptr, &view);
+    capture::win::ComposeConstants constants;
+    constants.sdr_white = kSdrWhite;
+    constants.highlight_peak = highlight_peak;
+    constants.picture_size[0] = static_cast<float>(width);
+    constants.picture_size[1] = 1.0f;
+    const auto pass = gpu::d3d11::FullscreenPass::Create(hwctx->device, kDesktopComposePs, sizeof(kDesktopComposePs),
+                                                         sizeof(constants));
+    {
+        const gpu::d3d11::ContextLock lock(hwctx);
+        pass->Draw(hwctx->device_context, view.Get(), static_cast<UINT>(width), 2, {picture.view()}, &constants);
+    }
+    const MediaFrame result = TransferToSoftware(MediaFrame(frame.get()));
+    std::vector<Rgb> colors;
+    for (int x = 0; x < width; ++x) {
+        const Rgb c = Unpack(PixelAt(result, x, 0));
+        colors.push_back({c.r * 255, c.g * 255, c.b * 255});
+    }
+    return colors;
+}
+
+TEST(HighlightCompressionTest, MakesRoomBelowWhiteAndLeavesTheRestAlone) {
+    const auto device = PrimaryDevice();
+    if (!device) GTEST_SKIP() << "no suitable GPU";
+    constexpr float kPeak = 1000.0f / 240.0f;
+    std::vector<Linear> grays;
+    for (const float x : {0.0f, 0.05f, 0.3f, 0.6f, 0.8f, 1.0f, 1.5f, 2.0f, 3.0f, kPeak, 12.0f}) {
+        grays.push_back({x, x, x});
+    }
+    const std::vector<Rgb> clipped = Compose(device.get(), grays, 0.0f);
+    const std::vector<Rgb> compressed = Compose(device.get(), grays, kPeak);
+    for (size_t i = 0; i < grays.size(); ++i) EXPECT_NEAR(clipped[i].g, Srgb(grays[i].g), 1.0) << grays[i].g;
+    for (size_t i = 0; i < 4; ++i) EXPECT_EQ(compressed[i].g, clipped[i].g) << "below the knee: " << grays[i].g;
+    for (size_t i = 4; i < 10; ++i) EXPECT_GE(compressed[i].g, compressed[i - 1].g + 3) << grays[i].g;
+    EXPECT_NEAR(compressed[5].g, 231, 2) << "SDR white gets only a little darker";
+    EXPECT_NEAR(compressed[9].g, 255, 1);
+    EXPECT_EQ(compressed[10].g, 255);
+}
+
+TEST(HighlightCompressionTest, KeepsTheHueOfHighlights) {
+    const auto device = PrimaryDevice();
+    if (!device) GTEST_SKIP() << "no suitable GPU";
+    const std::vector<Linear> flame{{3.0f, 1.5f, 0.3f}};
+    const Rgb clipped = Compose(device.get(), flame, 0.0f)[0];
+    EXPECT_EQ(clipped.r, clipped.g) << "clipping turns orange into yellow";
+    const Rgb compressed = Compose(device.get(), flame, 1000.0f / 240.0f)[0];
+    const double brightest = std::pow((compressed.r / 255 + 0.055) / 1.055, 2.4);
+    EXPECT_NEAR(compressed.g, Srgb(brightest * 0.5), 1.5);
+    EXPECT_NEAR(compressed.b, Srgb(brightest * 0.1), 1.5);
+}
+
+// The real thing, both ways to capture it.
+TEST(HighlightCompressionTest, TellsHighlightsOfAnHdrDisplayApart) {
+    const auto device = PrimaryDevice();
+    std::string primary;
+    for (const MonitorInfo& monitor : CaptureDevices::Monitors()) {
+        if (monitor.primary) primary = monitor.id;
+    }
+    const capture::win::DisplayColor display = capture::win::QueryDisplayColor(primary);
+    EXPECT_TRUE(!display.hdr || CaptureDevices::HasHdrMonitor());
+    if (!device || !display.hdr) GTEST_SKIP() << "the primary display is not in HDR mode";
+    const float white = display.sdr_white;
+    const test::HdrBandsWindow window(40, 40, 400, 200, {0.3f * white, white, 1.5f * white, 2 * white, 3 * white});
+    ASSERT_NE(window.id(), 0u);
+    for (const CaptureMode mode : {CaptureMode::kRegion, CaptureMode::kWindow}) {
+        VideoCaptureOptions options;
+        options.mode = mode;
+        options.region = {40, 40, 400, 200};
+        options.window_id = window.id();
+        options.capture_cursor = false;
+        std::vector<uint32_t> bands[2];
+        for (const bool compress : {false, true}) {
+            options.compress_highlights = compress;
+            const auto source = capture::CreateScreenSource(options, device.get());
+            MediaFrame frame;
+            ASSERT_TRUE(source->Open() && source->Grab(&frame) && frame.IsValid());
+            const MediaFrame picture = TransferToSoftware(frame);
+            for (int i = 0; i < 5; ++i) bands[compress].push_back(PixelAt(picture, 40 + 80 * i, 100) & 0xFF);
+        }
+        for (int i = 1; i < 5; ++i) {
+            EXPECT_GE(bands[0][i], 254u) << "clipped, band " << i;
+            EXPECT_GT(bands[1][i], bands[1][i - 1]) << "compressed, band " << i;
+        }
+        EXPECT_NEAR(bands[0][0], Srgb(0.3), 1.5);
+        EXPECT_EQ(bands[1][0], bands[0][0]);
+        std::string codes;
+        for (const uint32_t code : bands[1]) codes += std::to_string(code) + " ";
+        RecordProperty(mode == CaptureMode::kRegion ? "duplication" : "window_capture", codes);
     }
 }
 

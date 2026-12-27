@@ -223,8 +223,29 @@ QWidget* RecorderPage::BuildVideoSection() {
     mouse_row->addWidget(clicks_box_);
     mouse_row->addStretch(1);
     form->addRow(QStringLiteral("\u9F20\u6807\uFF1A"), mouse_row);  // 鼠标：
+    highlights_box_ = new QCheckBox(QStringLiteral("\u4FDD\u7559\u9AD8\u5149\u5C42\u6B21"), video_section_);  // 保留高光层次
+    form->addRow(QStringLiteral("HDR\uFF1A"), highlights_box_);
+    connect(method_combo_, &QComboBox::currentIndexChanged, this, &RecorderPage::UpdateHighlightsBox);
     body->addLayout(form);
     return video_section_;
+}
+
+void RecorderPage::UpdateHighlightsBox() {
+    const bool gdi = kMethods[std::clamp(method_combo_->currentIndex(), 0, 2)] == mvp::ScreenCaptureMethod::kGdi;
+    const bool hdr = mvp::CaptureDevices::HasHdrMonitor();
+    highlights_box_->setEnabled(hdr && !gdi);
+    if (!hdr) {
+        highlights_box_->setToolTip(QStringLiteral("\u6CA1\u6709\u663E\u793A\u5668\u5F00\u542F HDR"));  // 没有显示器开启 HDR
+    } else if (gdi) {
+        highlights_box_->setToolTip(QStringLiteral("GDI \u65B9\u5F0F\u4E0D\u652F\u6301"));  // GDI 方式不支持
+    } else {
+        // 把 HDR 画面中比白色更亮的部分压缩，保留层次，而不是变成一片白；接近白色的普通内容会稍微变暗。录像仍是普通视频
+        highlights_box_->setToolTip(QStringLiteral(
+            "\u628A HDR \u753B\u9762\u4E2D\u6BD4\u767D\u8272\u66F4\u4EAE\u7684"
+            "\u90E8\u5206\u538B\u7F29\uFF0C\u4FDD\u7559\u5C42\u6B21\uFF0C\u800C\u4E0D\u662F\u53D8\u6210"
+            "\u4E00\u7247\u767D\uFF1B\u63A5\u8FD1\u767D\u8272\u7684\u666E\u901A\u5185\u5BB9\u4F1A\u7A0D"
+            "\u5FAE\u53D8\u6697\u3002\u5F55\u50CF\u4ECD\u662F\u666E\u901A\u89C6\u9891"));
+    }
 }
 
 QWidget* RecorderPage::BuildAudioSection() {
@@ -442,6 +463,7 @@ bool RecorderPage::BuildOptions(mvp::RecordOptions* options, QString* problem) c
     options->video.capture_cursor = cursor_box_->isChecked();
     options->video.highlight_clicks = cursor_box_->isChecked() && clicks_box_->isChecked();
     options->video.method = kMethods[std::clamp(method_combo_->currentIndex(), 0, 2)];
+    options->video.compress_highlights = highlights_box_->isChecked();
     options->system_audio = system_row_->Options();
     options->microphone = mic_row_->Options();
     options->camera = camera_section_->Options();
@@ -586,6 +608,7 @@ void RecorderPage::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
     if (controller_->phase() == Phase::kIdle) {
         area_section_->Refresh();
+        UpdateHighlightsBox();
         system_row_->RefreshDevices();
         mic_row_->RefreshDevices();
         camera_section_->RefreshDevices();
@@ -609,6 +632,7 @@ void RecorderPage::LoadSettings() {
     method_combo_->setCurrentIndex(std::clamp(settings.value("recorder/video/method", 0).toInt(), 0, 2));
     cursor_box_->setChecked(settings.value("recorder/video/cursor", true).toBool());
     clicks_box_->setChecked(settings.value("recorder/video/clicks", false).toBool());
+    highlights_box_->setChecked(settings.value("recorder/video/compress_highlights", false).toBool());
     system_row_->LoadSettings(settings, QStringLiteral("recorder/system_audio/"));
     mic_row_->LoadSettings(settings, QStringLiteral("recorder/microphone/"));
     camera_section_->LoadSettings(settings);
@@ -629,6 +653,7 @@ void RecorderPage::SaveSettings() const {
     settings.setValue("recorder/video/method", method_combo_->currentIndex());
     settings.setValue("recorder/video/cursor", cursor_box_->isChecked());
     settings.setValue("recorder/video/clicks", clicks_box_->isChecked());
+    settings.setValue("recorder/video/compress_highlights", highlights_box_->isChecked());
     system_row_->SaveSettings(settings, QStringLiteral("recorder/system_audio/"));
     mic_row_->SaveSettings(settings, QStringLiteral("recorder/microphone/"));
     camera_section_->SaveSettings(settings);

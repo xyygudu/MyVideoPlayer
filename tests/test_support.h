@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "mvp/media_player.h"
 
@@ -75,6 +76,27 @@ class SolidColorWindow {
 
     void* hwnd_{nullptr};
     void* brush_{nullptr};
+};
+
+/// A borderless topmost window showing gray vertical bands of equal width with
+/// the given linear brightness, 1.0 being 80 nits: HDR content on a display in
+/// HDR mode.
+class HdrBandsWindow {
+  public:
+    HdrBandsWindow(int x, int y, int width, int height, const std::vector<float>& bands);
+    ~HdrBandsWindow();
+
+    HdrBandsWindow(const HdrBandsWindow&) = delete;
+    HdrBandsWindow& operator=(const HdrBandsWindow&) = delete;
+
+    /// WindowInfo::id of this window; 0 when it could not be drawn.
+    uint64_t id() const { return drawn_ ? reinterpret_cast<uint64_t>(hwnd_) : 0; }
+
+  private:
+    bool Draw(int width, int height, const std::vector<float>& bands);
+
+    void* hwnd_{nullptr};
+    bool drawn_{false};
 };
 
 }  // namespace mvp::test

@@ -5,6 +5,7 @@
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <vector>
 
 #include <spdlog/spdlog.h>
@@ -14,23 +15,31 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
+constexpr float kNitsPerUnit = 80.0f;
+// What HDR videos are commonly mastered for. Players pass on more than the
+// display can show and leave the rest to it.
+constexpr float kContentPeakNits = 1000.0f;
+constexpr float kMaxNits = 10000.0f;  // Of HDR10; some displays report nonsense
+
+bool IsHdr(const DXGI_OUTPUT_DESC1& output) {
+    return output.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+}
+
 // A new factory every time: an existing one keeps reporting the state at its creation.
-bool IsHdrOutput(const std::string& monitor_id) {
+std::vector<DXGI_OUTPUT_DESC1> CurrentOutputs() {
+    std::vector<DXGI_OUTPUT_DESC1> outputs;
     ComPtr<IDXGIFactory1> factory;
-    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return false;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return outputs;
     ComPtr<IDXGIAdapter1> adapter;
     for (UINT a = 0; factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a) {
         ComPtr<IDXGIOutput> output;
         for (UINT o = 0; adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; ++o) {
             ComPtr<IDXGIOutput6> output6;
             DXGI_OUTPUT_DESC1 desc{};
-            if (FAILED(output.As(&output6)) || FAILED(output6->GetDesc1(&desc))) continue;
-            if (ToUtf8(desc.DeviceName) == monitor_id) {
-                return desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
-            }
+            if (SUCCEEDED(output.As(&output6)) && SUCCEEDED(output6->GetDesc1(&desc))) outputs.push_back(desc);
         }
     }
-    return false;
+    return outputs;
 }
 
 template <typename T>
@@ -62,7 +71,7 @@ float SdrWhite(const std::string& monitor_id) {
         if (QueryDevice(DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, path.targetInfo.adapterId, path.targetInfo.id,
                         &level) &&
             level.SDRWhiteLevel > 0) {
-            return static_cast<float>(level.SDRWhiteLevel) / 1000.0f;  // 1000 = 80 nits
+            return static_cast<float>(level.SDRWhiteLevel) / 1000.0f;  // 1000 = kNitsPerUnit
         }
     }
     SPDLOG_WARN("Display color: SDR white level of {} unknown, assuming 80 nits", monitor_id);
@@ -73,9 +82,19 @@ float SdrWhite(const std::string& monitor_id) {
 
 DisplayColor QueryDisplayColor(const std::string& monitor_id) {
     DisplayColor color;
-    color.hdr = IsHdrOutput(monitor_id);
-    if (color.hdr) color.sdr_white = SdrWhite(monitor_id);
+    for (const DXGI_OUTPUT_DESC1& output : CurrentOutputs()) {
+        if (IsHdr(output) && ToUtf8(output.DeviceName) == monitor_id) {
+            color.hdr = true;
+            color.sdr_white = SdrWhite(monitor_id);
+            color.peak = std::clamp(output.MaxLuminance, kContentPeakNits, kMaxNits) / kNitsPerUnit;
+        }
+    }
     return color;
+}
+
+bool AnyHdrDisplay() {
+    const std::vector<DXGI_OUTPUT_DESC1> outputs = CurrentOutputs();
+    return std::any_of(outputs.begin(), outputs.end(), IsHdr);
 }
 
 }  // namespace mvp::capture::win
