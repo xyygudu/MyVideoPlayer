@@ -1,4 +1,10 @@
-## ADDED Requirements
+# link-capacity Specification
+
+## Purpose
+
+定义主动节点之间的有界队列如何按条目和系统内存占用施加背压，以及建图方、队列和端口在容量选择、清空和中止时的分工。
+
+## Requirements
 
 ### Requirement: Link 支持双维度容量约束
 

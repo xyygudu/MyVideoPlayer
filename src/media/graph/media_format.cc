@@ -6,35 +6,74 @@ namespace mvp::graph {
 
 namespace {
 
-/// Intersection of two value sets. An empty set means "any", so the
-/// intersection with "any" is the other set.
+/// Empty input means "any"; two disjoint nonempty inputs have no solution.
 template <typename T>
-std::vector<T> IntersectVectors(const std::vector<T>& a,
-                                const std::vector<T>& b) {
-    if (a.empty()) return b;
-    if (b.empty()) return a;
-    std::vector<T> result;
+bool IntersectVectors(const std::vector<T>& a, const std::vector<T>& b, std::vector<T>& result) {
+    if (a.empty() || b.empty()) {
+        result = a.empty() ? b : a;
+        return true;
+    }
+    result.clear();
     for (const auto& x : a) {
         if (std::find(b.begin(), b.end(), x) != b.end()) result.push_back(x);
     }
-    return result;
-}
-
-/// Both sides constrained with no overlap.
-template <typename T>
-bool Disjoint(const std::vector<T>& a, const std::vector<T>& b) {
-    if (a.empty() || b.empty()) return false;
-    for (const auto& x : a) {
-        if (std::find(b.begin(), b.end(), x) != b.end()) return false;
-    }
-    return true;
+    return !result.empty();
 }
 
 /// A zero max means "unbounded above".
-bool RangesOverlap(int min_a, int max_a, int min_b, int max_b) {
-    int lo = std::max(min_a, min_b);
-    int hi = (max_a == 0) ? max_b : (max_b == 0) ? max_a : std::min(max_a, max_b);
-    return hi == 0 || lo <= hi;
+int TighterUpperBound(int a, int b) {
+    if (a == 0) return b;
+    return b == 0 ? a : std::min(a, b);
+}
+
+template <typename T>
+bool ContainsOrWildcard(const std::vector<T>& allowed, const T& value) {
+    return allowed.empty() || std::find(allowed.begin(), allowed.end(), value) != allowed.end();
+}
+
+std::optional<FormatCaps> IntersectVideoCaps(const FormatCaps::VideoConstraints& a,
+                                             const FormatCaps::VideoConstraints& b) {
+    const int min_w = std::max(a.min_width, b.min_width);
+    const int max_w = TighterUpperBound(a.max_width, b.max_width);
+    const int min_h = std::max(a.min_height, b.min_height);
+    const int max_h = TighterUpperBound(a.max_height, b.max_height);
+    if ((max_w > 0 && max_w < min_w) || (max_h > 0 && max_h < min_h)) {
+        return std::nullopt;
+    }
+    std::vector<PixelFormat> formats;
+    if (!IntersectVectors(a.pixel_formats, b.pixel_formats, formats)) {
+        return std::nullopt;
+    }
+    return FormatCaps::VideoFrames(std::move(formats), min_w, max_w, min_h, max_h);
+}
+
+std::optional<FormatCaps> IntersectAudioCaps(const FormatCaps::AudioConstraints& a,
+                                             const FormatCaps::AudioConstraints& b) {
+    std::vector<SampleFormat> formats;
+    std::vector<int> rates;
+    std::vector<int> channels;
+    if (!IntersectVectors(a.sample_formats, b.sample_formats, formats) ||
+        !IntersectVectors(a.sample_rates, b.sample_rates, rates) ||
+        !IntersectVectors(a.channel_counts, b.channel_counts, channels)) {
+        return std::nullopt;
+    }
+    return FormatCaps::AudioFrames(std::move(formats), std::move(rates), std::move(channels));
+}
+
+std::optional<FormatCaps> IntersectPacketCaps(MediaType type,
+                                              const FormatCaps::PacketConstraints& a,
+                                              const FormatCaps::PacketConstraints& b) {
+    if (a.header_placement != HeaderPlacement::kAny && b.header_placement != HeaderPlacement::kAny &&
+        a.header_placement != b.header_placement) {
+        return std::nullopt;
+    }
+    std::vector<int> codecs;
+    if (!IntersectVectors(a.codec_ids, b.codec_ids, codecs)) {
+        return std::nullopt;
+    }
+    const HeaderPlacement placement =
+        a.header_placement == HeaderPlacement::kAny ? b.header_placement : a.header_placement;
+    return FormatCaps::Packets(type, std::move(codecs), placement);
 }
 
 }  // namespace
@@ -90,114 +129,101 @@ MediaFormat MediaFormat::FromStream(int codec_id, Rational time_base,
 
 // --- FormatCaps ---
 
+FormatCaps FormatCaps::Frames() {
+    FormatCaps caps;
+    caps.payload_ = AnyFrame{};
+    return caps;
+}
+
+FormatCaps FormatCaps::VideoFrames(std::vector<PixelFormat> pixel_formats,
+                                   int min_width, int max_width,
+                                   int min_height, int max_height) {
+    FormatCaps caps;
+    caps.media_type_ = MediaType::kVideo;
+    caps.payload_ = VideoConstraints{std::move(pixel_formats), min_width, max_width, min_height, max_height};
+    return caps;
+}
+
+FormatCaps FormatCaps::AudioFrames(std::vector<SampleFormat> sample_formats,
+                                   std::vector<int> sample_rates,
+                                   std::vector<int> channel_counts) {
+    FormatCaps caps;
+    caps.media_type_ = MediaType::kAudio;
+    caps.payload_ =
+        AudioConstraints{std::move(sample_formats), std::move(sample_rates), std::move(channel_counts)};
+    return caps;
+}
+
+FormatCaps FormatCaps::Packets(MediaType media_type, std::vector<int> codec_ids,
+                               HeaderPlacement header_placement) {
+    FormatCaps caps;
+    caps.media_type_ = media_type;
+    caps.payload_ = PacketConstraints{std::move(codec_ids), header_placement};
+    return caps;
+}
+
+bool FormatCaps::AllowsPixelFormat(PixelFormat fmt) const {
+    if (IsEmpty() || std::holds_alternative<AnyFrame>(payload_)) return true;
+    if (!IsVideoFrame()) return false;
+    return ContainsOrWildcard(AsVideo().pixel_formats, fmt);
+}
+
+HeaderPlacement FormatCaps::RequiredHeaderPlacement() const {
+    return IsPacket() ? AsPacket().header_placement : HeaderPlacement::kAny;
+}
+
 bool FormatCaps::Accepts(const MediaFormat& format) const {
-    if (format.media_type() != media_type) {
+    if (!format.IsEncoded() && !format.IsVideo() && !format.IsAudio()) {
         return false;
     }
-
-    if (format.IsVideo()) {
+    if (IsEmpty()) return true;
+    if (IsPacket() != format.IsEncoded()) return false;
+    if (media_type_ != MediaType::kUnknown && format.media_type() != media_type_) {
+        return false;
+    }
+    if (IsVideoFrame()) {
+        const auto& c = AsVideo();
         const auto& v = format.AsVideo();
-        if (!pixel_formats.empty() &&
-            std::find(pixel_formats.begin(), pixel_formats.end(),
-                      v.pixel_format) == pixel_formats.end()) {
-            return false;
-        }
-        if (max_width > 0 && (v.width < min_width || v.width > max_width)) {
-            return false;
-        }
-        if (max_height > 0 && (v.height < min_height || v.height > max_height)) {
-            return false;
-        }
+        return ContainsOrWildcard(c.pixel_formats, v.pixel_format) &&
+               v.width >= c.min_width && (c.max_width == 0 || v.width <= c.max_width) &&
+               v.height >= c.min_height && (c.max_height == 0 || v.height <= c.max_height);
     }
-
-    if (format.IsAudio()) {
+    if (IsAudioFrame()) {
+        const auto& c = AsAudio();
         const auto& a = format.AsAudio();
-        if (!sample_formats.empty() &&
-            std::find(sample_formats.begin(), sample_formats.end(),
-                      a.sample_format) == sample_formats.end()) {
-            return false;
-        }
-        if (!sample_rates.empty() &&
-            std::find(sample_rates.begin(), sample_rates.end(),
-                      a.sample_rate) == sample_rates.end()) {
-            return false;
-        }
-        if (!channel_counts.empty() &&
-            std::find(channel_counts.begin(), channel_counts.end(),
-                      a.channels) == channel_counts.end()) {
-            return false;
-        }
+        return ContainsOrWildcard(c.sample_formats, a.sample_format) &&
+               ContainsOrWildcard(c.sample_rates, a.sample_rate) &&
+               ContainsOrWildcard(c.channel_counts, a.channels);
     }
-
-    if (format.IsEncoded()) {
-        const auto& e = format.AsEncoded();
-        if (!codec_ids.empty() &&
-            std::find(codec_ids.begin(), codec_ids.end(), e.codec_id) ==
-                codec_ids.end()) {
-            return false;
-        }
+    if (IsPacket()) {
+        return ContainsOrWildcard(AsPacket().codec_ids, format.AsEncoded().codec_id);
     }
-
     return true;
 }
 
 bool FormatCaps::Compatible(const FormatCaps& a, const FormatCaps& b) {
-    if (a.IsEmpty() || b.IsEmpty()) {
-        return true;
-    }
-    if (a.media_type != b.media_type) {
-        return false;
-    }
-    if (Disjoint(a.pixel_formats, b.pixel_formats) ||
-        Disjoint(a.sample_formats, b.sample_formats) ||
-        Disjoint(a.sample_rates, b.sample_rates) ||
-        Disjoint(a.channel_counts, b.channel_counts) ||
-        Disjoint(a.codec_ids, b.codec_ids)) {
-        return false;
-    }
-    if (!RangesOverlap(a.min_width, a.max_width, b.min_width, b.max_width) ||
-        !RangesOverlap(a.min_height, a.max_height, b.min_height, b.max_height)) {
-        return false;
-    }
-    return a.header_placement == HeaderPlacement::kAny ||
-           b.header_placement == HeaderPlacement::kAny ||
-           a.header_placement == b.header_placement;
+    return Intersect(a, b).has_value();
 }
 
-FormatCaps FormatCaps::Intersect(const FormatCaps& a, const FormatCaps& b) {
-    if (a.media_type != b.media_type) {
-        return {};  // Incompatible types
+std::optional<FormatCaps> FormatCaps::Intersect(const FormatCaps& a, const FormatCaps& b) {
+    if (a.IsEmpty()) return b;
+    if (b.IsEmpty()) return a;
+    if (a.IsPacket() != b.IsPacket()) return std::nullopt;
+    if (a.media_type_ != MediaType::kUnknown && b.media_type_ != MediaType::kUnknown &&
+        a.media_type_ != b.media_type_) {
+        return std::nullopt;
     }
 
-    FormatCaps result;
-    result.media_type = a.media_type;
-    result.pixel_formats = IntersectVectors(a.pixel_formats, b.pixel_formats);
-    result.min_width = std::max(a.min_width, b.min_width);
-    result.max_width = (a.max_width == 0)   ? b.max_width
-                       : (b.max_width == 0) ? a.max_width
-                                            : std::min(a.max_width, b.max_width);
-    result.min_height = std::max(a.min_height, b.min_height);
-    result.max_height =
-        (a.max_height == 0)   ? b.max_height
-        : (b.max_height == 0) ? a.max_height
-                              : std::min(a.max_height, b.max_height);
-    result.sample_formats =
-        IntersectVectors(a.sample_formats, b.sample_formats);
-    result.sample_rates = IntersectVectors(a.sample_rates, b.sample_rates);
-    result.channel_counts =
-        IntersectVectors(a.channel_counts, b.channel_counts);
-    result.codec_ids = IntersectVectors(a.codec_ids, b.codec_ids);
-    result.header_placement = (a.header_placement == HeaderPlacement::kAny)
-                                  ? b.header_placement
-                                  : a.header_placement;
-    return result;
-}
-
-bool FormatCaps::IsEmpty() const {
-    // Empty if no formats specified and no range specified.
-    // A caps with media_type but empty lists means "accepts any".
-    // Truly empty means default-constructed (media_type is kUnknown).
-    return media_type == MediaType{};
+    const MediaType type = a.media_type_ != MediaType::kUnknown ? a.media_type_ : b.media_type_;
+    if (a.IsPacket()) {
+        return IntersectPacketCaps(type, a.AsPacket(), b.AsPacket());
+    }
+    if (std::holds_alternative<AnyFrame>(a.payload_)) return b;
+    if (std::holds_alternative<AnyFrame>(b.payload_)) return a;
+    if (a.IsVideoFrame()) {
+        return IntersectVideoCaps(a.AsVideo(), b.AsVideo());
+    }
+    return IntersectAudioCaps(a.AsAudio(), b.AsAudio());
 }
 
 }  // namespace mvp::graph

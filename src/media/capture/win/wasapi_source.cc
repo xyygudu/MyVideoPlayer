@@ -11,7 +11,9 @@
 
 #include <algorithm>
 #include <bitset>
+#include <climits>
 #include <cstring>
+#include <utility>
 
 extern "C" {
 #include <libavutil/channel_layout.h>
@@ -22,6 +24,7 @@ extern "C" {
 
 #include "base/ffmpeg_utils.h"
 #include "capture/win/audio_endpoints.h"
+#include "capture/win/wasapi_packet.h"
 
 namespace mvp::capture {
 namespace {
@@ -40,11 +43,11 @@ class WasapiSource : public AudioSource {
 
     bool Open() override;
     void Close() override;
-    int SampleRate() const override { return rate_; }
-    int Channels() const override { return channels_; }
-    int SampleFormat() const override { return format_; }
+    int SampleRate() const override { return format_.rate; }
+    int Channels() const override { return format_.channels; }
+    SampleFormat Format() const override;
     std::string Description() const override;
-    ReadStatus Read(const PacketSink& sink) override;
+    ReadStatus Read(const FrameSink& sink) override;
 
   private:
     bool OpenDevice();
@@ -52,7 +55,6 @@ class WasapiSource : public AudioSource {
     void StopListening();
     bool StartClient();
     bool ReadFormat(const WAVEFORMATEX* format);
-    bool FillFrame(const BYTE* data, UINT32 frames, DWORD flags, AVFrame* frame) const;
     bool Failed(const char* what, HRESULT hr);
     /// How a read ends when the device failed.
     ReadStatus Lost() const { return DefaultChanged() ? ReadStatus::kDefaultChanged : ReadStatus::kLost; }
@@ -68,11 +70,7 @@ class WasapiSource : public AudioSource {
     ComPtr<IAudioClient> client_;
     ComPtr<IAudioCaptureClient> capture_;
     std::string name_;
-    int rate_{0};
-    int channels_{0};
-    int block_align_{0};
-    int format_{AV_SAMPLE_FMT_NONE};
-    uint64_t channel_mask_{0};
+    win::WasapiFormat format_;
 };
 
 bool WasapiSource::Open() {
@@ -147,21 +145,22 @@ bool WasapiSource::StartClient() {
 }
 
 bool WasapiSource::ReadFormat(const WAVEFORMATEX* format) {
-    rate_ = static_cast<int>(format->nSamplesPerSec);
-    channels_ = format->nChannels;
-    block_align_ = format->nBlockAlign;
+    format_ = {};
+    format_.rate = static_cast<int>(format->nSamplesPerSec);
+    format_.channels = format->nChannels;
+    format_.block_align = format->nBlockAlign;
     WORD tag = format->wFormatTag;
     if (tag == WAVE_FORMAT_EXTENSIBLE) {
         const auto* ext = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(format);
         tag = static_cast<WORD>(ext->SubFormat.Data1);  // The sub-format GUID embeds the tag
-        channel_mask_ = ext->dwChannelMask;
+        format_.channel_mask = ext->dwChannelMask;
     }
     if (tag == WAVE_FORMAT_IEEE_FLOAT && format->wBitsPerSample == 32) {
-        format_ = AV_SAMPLE_FMT_FLT;
+        format_.samples = AV_SAMPLE_FMT_FLT;
     } else if (tag == WAVE_FORMAT_PCM && format->wBitsPerSample == 16) {
-        format_ = AV_SAMPLE_FMT_S16;
+        format_.samples = AV_SAMPLE_FMT_S16;
     } else if (tag == WAVE_FORMAT_PCM && format->wBitsPerSample == 32) {
-        format_ = AV_SAMPLE_FMT_S32;
+        format_.samples = AV_SAMPLE_FMT_S32;
     } else {
         SPDLOG_ERROR("WasapiSource: unsupported mix format (tag {}, {} bits)", tag, format->wBitsPerSample);
         return false;
@@ -178,14 +177,23 @@ void WasapiSource::Close() {
     com_.reset();
 }
 
-std::string WasapiSource::Description() const {
-    const char* role = kind_ == AudioDeviceKind::kOutput ? "loopback of" : "microphone";
-    const char* format = av_get_sample_fmt_name(static_cast<AVSampleFormat>(format_));
-    return std::string(role) + " '" + name_ + "', " + std::to_string(rate_) + " Hz, " +
-           std::to_string(channels_) + " ch, " + (format ? format : "?");
+SampleFormat WasapiSource::Format() const {
+    switch (format_.samples) {
+        case AV_SAMPLE_FMT_FLT: return SampleFormat::kFloat;
+        case AV_SAMPLE_FMT_S16: return SampleFormat::kS16;
+        case AV_SAMPLE_FMT_S32: return SampleFormat::kS32;
+        default: return SampleFormat::kUnknown;
+    }
 }
 
-AudioSource::ReadStatus WasapiSource::Read(const PacketSink& sink) {
+std::string WasapiSource::Description() const {
+    const char* role = kind_ == AudioDeviceKind::kOutput ? "loopback of" : "microphone";
+    const char* format = av_get_sample_fmt_name(format_.samples);
+    return std::string(role) + " '" + name_ + "', " + std::to_string(format_.rate) + " Hz, " +
+           std::to_string(format_.channels) + " ch, " + (format ? format : "?");
+}
+
+AudioSource::ReadStatus WasapiSource::Read(const FrameSink& sink) {
     for (;;) {
         UINT32 pending = 0;
         HRESULT hr = capture_->GetNextPacketSize(&pending);
@@ -194,44 +202,33 @@ AudioSource::ReadStatus WasapiSource::Read(const PacketSink& sink) {
             return Lost();
         }
         if (pending == 0) return DefaultChanged() ? ReadStatus::kDefaultChanged : ReadStatus::kOk;
-        BYTE* data = nullptr;
-        UINT32 frames = 0;
-        DWORD flags = 0;
-        UINT64 qpc_position = 0;
-        hr = capture_->GetBuffer(&data, &frames, &flags, nullptr, &qpc_position);
+        hr = win::ReadWasapiPacket(*capture_.Get(), format_, sink);
+        if (hr == AUDCLNT_S_BUFFER_EMPTY) return DefaultChanged() ? ReadStatus::kDefaultChanged : ReadStatus::kOk;
         if (FAILED(hr)) {
             Failed("reading a packet", hr);
             return Lost();
         }
-        if (frames > 0) {
-            AVFramePtr frame;
-            // The device timestamps its first sample on the QPC timeline; with
-            // loopback, the time it will be played, often still ahead.
-            const int64_t age = qpc_position ? win::QpcNow100ns() - static_cast<int64_t>(qpc_position) : 0;
-            if (FillFrame(data, frames, flags, frame.get())) sink(frame.get(), std::clamp(age / 1e7, -1.0, 1.0));
-        }
-        capture_->ReleaseBuffer(frames);
     }
 }
 
-bool WasapiSource::FillFrame(const BYTE* data, UINT32 frames, DWORD flags, AVFrame* frame) const {
-    frame->format = format_;
-    frame->sample_rate = rate_;
+int CopyPacket(const win::WasapiFormat& format, const BYTE* data, UINT32 frames, DWORD flags, AVFrame* frame) {
+    if (!frame) return AVERROR(ENOMEM);
+    if (frames > INT_MAX || (!data && !(flags & AUDCLNT_BUFFERFLAGS_SILENT))) return AVERROR(EINVAL);
+    frame->format = format.samples;
+    frame->sample_rate = format.rate;
     frame->nb_samples = static_cast<int>(frames);
-    const bool mask_matches = std::bitset<64>(channel_mask_).count() == static_cast<size_t>(channels_);
-    if (!mask_matches || av_channel_layout_from_mask(&frame->ch_layout, channel_mask_) < 0) {
-        av_channel_layout_default(&frame->ch_layout, channels_);
+    const bool mask_matches = std::bitset<64>(format.channel_mask).count() == static_cast<size_t>(format.channels);
+    if (!mask_matches || av_channel_layout_from_mask(&frame->ch_layout, format.channel_mask) < 0) {
+        av_channel_layout_default(&frame->ch_layout, format.channels);
     }
-    if (av_frame_get_buffer(frame, 0) < 0) {
-        return false;
-    }
+    const int result = av_frame_get_buffer(frame, 0);
+    if (result < 0) return result;
     if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
-        av_samples_set_silence(frame->data, 0, frame->nb_samples, channels_,
-                               static_cast<AVSampleFormat>(format_));
-    } else {
-        std::memcpy(frame->data[0], data, static_cast<size_t>(frames) * block_align_);
+        return av_samples_set_silence(frame->extended_data, 0, frame->nb_samples, format.channels, format.samples);
     }
-    return true;
+    if (format.block_align != format.channels * av_get_bytes_per_sample(format.samples)) return AVERROR(EINVAL);
+    std::memcpy(frame->data[0], data, static_cast<size_t>(frames) * format.block_align);
+    return 0;
 }
 
 bool WasapiSource::Failed(const char* what, HRESULT hr) {
@@ -244,6 +241,32 @@ bool WasapiSource::Failed(const char* what, HRESULT hr) {
 }
 
 }  // namespace
+
+HRESULT win::ReadWasapiPacket(IAudioCaptureClient& device, const WasapiFormat& format,
+                              const AudioSource::FrameSink& sink, const std::function<int64_t()>& now) {
+    BYTE* data = nullptr;
+    UINT32 frames = 0;
+    DWORD flags = 0;
+    UINT64 position = 0;
+    const HRESULT hr = device.GetBuffer(&data, &frames, &flags, nullptr, &position);
+    if (hr != S_OK) return hr;  // AUDCLNT_S_BUFFER_EMPTY also has nothing to release.
+
+    // No callbacks or early returns while the device owns the borrowed packet.
+    MediaFrame frame;
+    const int copied = CopyPacket(format, data, frames, flags, frame.RawFrame());
+    const HRESULT released = device.ReleaseBuffer(frames);
+    if (FAILED(released)) return released;
+    if (copied < 0) {
+        SPDLOG_WARN("WasapiSource: dropping {} samples: {}", frames, AvErrorString(copied));
+        return S_OK;
+    }
+
+    // Age is relative to delivery, so the time spent copying and returning the
+    // packet cancels out in Now() - age. Loopback playback may still be ahead.
+    const int64_t age = position ? now() - static_cast<int64_t>(position) : 0;
+    sink(std::move(frame), std::clamp(age / 1e7, -1.0, 1.0));
+    return S_OK;
+}
 
 std::unique_ptr<AudioSource> CreateAudioSource(AudioDeviceKind kind, const std::string& device_id) {
     return std::make_unique<WasapiSource>(kind, device_id);

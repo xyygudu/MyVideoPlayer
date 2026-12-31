@@ -1,9 +1,7 @@
 #include "nodes/audio_capture_node.h"
 
-extern "C" {
-#include <libavutil/frame.h>
-#include <libavutil/samplefmt.h>
-}
+#include <utility>
+
 #include <spdlog/spdlog.h>
 
 namespace mvp::graph {
@@ -14,23 +12,6 @@ using ReadStatus = capture::AudioSource::ReadStatus;
 // WASAPI buffers a second; reading every 10 ms keeps packets small and fresh.
 constexpr double kPollInterval = 0.01;
 constexpr double kReopenInterval = 1.0;
-
-SampleFormat ToSampleFormat(int av_format) {
-    switch (av_format) {
-        case AV_SAMPLE_FMT_S16:
-            return SampleFormat::kS16;
-        case AV_SAMPLE_FMT_S32:
-            return SampleFormat::kS32;
-        case AV_SAMPLE_FMT_FLT:
-            return SampleFormat::kFloat;
-        case AV_SAMPLE_FMT_S16P:
-            return SampleFormat::kS16Planar;
-        case AV_SAMPLE_FMT_FLTP:
-            return SampleFormat::kFloatPlanar;
-        default:
-            return SampleFormat::kUnknown;
-    }
-}
 
 }  // namespace
 
@@ -49,8 +30,7 @@ bool AudioCaptureNode::OpenDevice(MediaFormat* format) {
         SPDLOG_ERROR("{}: cannot open the audio device", name_);
         return false;
     }
-    *format = MediaFormat::Audio(source_->SampleRate(), source_->Channels(),
-                                 ToSampleFormat(source_->SampleFormat()));
+    *format = MediaFormat::Audio(source_->SampleRate(), source_->Channels(), source_->Format());
     return true;
 }
 
@@ -86,9 +66,9 @@ void AudioCaptureNode::CaptureStep() {
 }
 
 ReadStatus AudioCaptureNode::ReadPackets() {
-    return source_->Read([this](AVFrame* frame, double age_seconds) {
+    return source_->Read([this](MediaFrame frame, double age_seconds) {
         // Data captured while idle belongs to no running time: Emit drops it.
-        Emit(MediaBuffer(MediaFrame(frame), Timestamp{Now() - age_seconds}));
+        Emit(MediaBuffer(std::move(frame), Timestamp{Now() - age_seconds}));
     });
 }
 

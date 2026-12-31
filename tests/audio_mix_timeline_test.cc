@@ -62,6 +62,23 @@ TEST(AudioMixTimelineTest, GapsReadAsSilenceAndOverlapsAreDropped) {
     EXPECT_FLOAT_EQ(out[169], 0.75f);
 }
 
+TEST(AudioMixTimelineTest, CoveredInputKeepsItsOwnEndWithoutShorteningTheBuffer) {
+    AudioMixTimeline timeline(1, 2, kTolerance);
+    WriteConstant(timeline, 0, 100, 0, 0.5f);
+    const std::vector<float> late(20, -0.25f);
+    const float* planes[] = {late.data(), late.data()};
+    const int64_t position = timeline.Write(0, planes, 15, 80);
+    EXPECT_EQ(position, 95);
+    EXPECT_EQ(timeline.BufferedEnd(0), 100);
+    EXPECT_EQ(timeline.Write(0, planes, 8, position), 103);
+    EXPECT_EQ(timeline.BufferedEnd(0), 103);
+    const auto out = Mix(timeline, 104, {1.0f});
+    EXPECT_FLOAT_EQ(out[99], 0.5f);
+    EXPECT_FLOAT_EQ(out[100], -0.25f);
+    EXPECT_FLOAT_EQ(out[102], -0.25f);
+    EXPECT_FLOAT_EQ(out[103], 0.0f);
+}
+
 TEST(AudioMixTimelineTest, SamplesBeforeTheReadPositionAreTooLate) {
     AudioMixTimeline timeline(1, 2, kTolerance);
     Mix(timeline, 100, {1.0f});  // Nothing written yet: 100 samples of silence went out

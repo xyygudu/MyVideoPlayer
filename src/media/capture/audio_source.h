@@ -5,9 +5,8 @@
 #include <memory>
 #include <string>
 
+#include "base/media_frame.h"
 #include "mvp/capture_devices.h"
-
-struct AVFrame;
 
 namespace mvp::capture {
 
@@ -17,7 +16,8 @@ namespace mvp::capture {
 /// Threading: Open, Read and Close run on one thread (the capture thread).
 class AudioSource {
   public:
-    using PacketSink = std::function<void(AVFrame* frame, double age_seconds)>;
+    /// Transfers the frame to the consumer; it can outlive the device and callback.
+    using FrameSink = std::function<void(MediaFrame frame, double age_seconds)>;
 
     enum class ReadStatus {
         kOk,
@@ -31,13 +31,12 @@ class AudioSource {
     virtual void Close() = 0;
     virtual int SampleRate() const = 0;
     virtual int Channels() const = 0;
-    /// AVSampleFormat of the frames Read() delivers.
-    virtual int SampleFormat() const = 0;
+    virtual SampleFormat Format() const = 0;
     virtual std::string Description() const = 0;
     /// Hands every packet the device has buffered to `sink`, with how long
     /// ago its first sample was captured; negative when it is about to be
     /// heard (loopback gets the audio a little before the speakers).
-    virtual ReadStatus Read(const PacketSink& sink) = 0;
+    virtual ReadStatus Read(const FrameSink& sink) = 0;
 };
 
 /// An empty `device_id` captures the default device, whichever that is.

@@ -37,6 +37,10 @@ AudioSinkNode::~AudioSinkNode() {
     CloseDevice();
 }
 
+void AudioSinkNode::DeclareCaps() {
+    input_port_->SetCaps(FormatCaps::AudioFrames());
+}
+
 bool AudioSinkNode::Negotiate() {
     if (!input_port_->IsConnected()) {
         SPDLOG_ERROR("AudioSinkNode: input port not connected");
@@ -75,22 +79,21 @@ bool AudioSinkNode::Prepare() {
 }
 
 bool AudioSinkNode::ReadAudioParams() {
-    // Audio parameters come from the input port's decoded AudioFormat.
+    // Only decoded audio frames are accepted; compressed packets cannot skip decoding.
     const auto& fmt = input_port_->Format();
-    if (fmt.IsAudio()) {
-        sample_rate_ = fmt.AsAudio().sample_rate;
-        channels_ = fmt.AsAudio().channels;
-        return true;
+    if (!fmt.IsAudio()) {
+        SPDLOG_ERROR("AudioSinkNode: input format is not decoded audio");
+        return false;
     }
-    // Fallback: direct DemuxNode->Sink without decoder (rare).
-    if (fmt.IsEncoded() && fmt.AsEncoded().codec_params) {
-        const auto* cp = fmt.AsEncoded().codec_params.get();
-        sample_rate_ = cp->sample_rate;
-        channels_ = cp->ch_layout.nb_channels;
-        return true;
+    const auto& audio = fmt.AsAudio();
+    if (audio.sample_rate <= 0 || audio.channels <= 0) {
+        SPDLOG_ERROR("AudioSinkNode: invalid audio params (rate={}, channels={})",
+                     audio.sample_rate, audio.channels);
+        return false;
     }
-    SPDLOG_ERROR("AudioSinkNode: no audio params from input port format");
-    return false;
+    sample_rate_ = audio.sample_rate;
+    channels_ = audio.channels;
+    return true;
 }
 
 bool AudioSinkNode::OpenSdlDevice() {

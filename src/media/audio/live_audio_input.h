@@ -2,11 +2,13 @@
 #define MVP_AUDIO_LIVE_AUDIO_INPUT_H_
 
 #include <cstdint>
+#include <optional>
 
 #include "audio/audio_mix_timeline.h"
 #include "audio/audio_resampler.h"
 #include "audio/drift_compensator.h"
 #include "base/ffmpeg_utils.h"
+#include "base/media_frame.h"
 
 namespace mvp {
 
@@ -22,9 +24,11 @@ class LiveAudioInput {
     LiveAudioInput(AudioMixTimeline* timeline, int index, int sample_rate, const AVChannelLayout& layout,
                    int64_t tolerance);
 
-    /// `pts`: running time of the first sample, in seconds.
-    void Write(const AVFrame* frame, double pts);
-    /// Writes the samples the conversion still holds back: the input ended.
+    /// Borrows `frame` read-only for the call; `pts_seconds` is the running
+    /// time of its first sample. Invalid frames are ignored; call Finish() to
+    /// end and drain the stream.
+    void Write(const MediaFrame& frame, double pts_seconds);
+    /// Explicitly ends and drains the current format segment. Safe to repeat.
     void Finish();
 
     /// See DriftCompensator::Drift().
@@ -40,8 +44,9 @@ class LiveAudioInput {
     AudioResampler resampler_;
     DriftCompensator drift_;
     AVFramePtr converted_;
-    int64_t end_{0};  // Where the previous write ended
-    bool started_{false};
+    // Next drain position: first packet's timestamp until the filter produces
+    // samples, then the end of the last write. Empty between format segments.
+    std::optional<int64_t> next_sample_;
 };
 
 }  // namespace mvp

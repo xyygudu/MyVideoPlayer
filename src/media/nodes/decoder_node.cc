@@ -61,6 +61,11 @@ DecoderNode::~DecoderNode() {
     CloseCodec();
 }
 
+void DecoderNode::DeclareCaps() {
+    input_port_->SetCaps(FormatCaps::Packets());
+    output_port_->SetCaps(FormatCaps::Frames());
+}
+
 bool DecoderNode::Negotiate() {
     // --- Pure format reasoning (no resource allocation) ---
     // Read the upstream EncodedFormat, then derive this node's output format
@@ -73,6 +78,10 @@ bool DecoderNode::Negotiate() {
     const MediaFormat& fmt = input_port_->Format();
     if (!fmt.IsEncoded() || !fmt.AsEncoded().codec_params) {
         SPDLOG_ERROR("DecoderNode: input is not an encoded format with params");
+        return false;
+    }
+    if (fmt.media_type() != MediaType::kVideo && fmt.media_type() != MediaType::kAudio) {
+        SPDLOG_ERROR("DecoderNode: unsupported media type {}", static_cast<int>(fmt.media_type()));
         return false;
     }
 
@@ -105,7 +114,7 @@ bool DecoderNode::Negotiate() {
         name_ = "DecoderNode(audio)";
         output_port_->SetFormat(MediaFormat::Audio(
             negotiated_codecpar_->sample_rate,
-            negotiated_codecpar_->ch_layout.nb_channels, SampleFormat::kFloat, OutputTimeBase()));
+            negotiated_codecpar_->ch_layout.nb_channels, SampleFormat::kUnknown, OutputTimeBase()));
     }
     return true;
 }
@@ -122,12 +131,8 @@ PixelFormat DecoderNode::PickOutputPixelFormat(const AVCodec* codec) const {
         return PixelFormat::kYUV420P;
     }
     const FormatCaps& peer = output_port_->Peer()->Caps();
-    PixelFormat domain = device->Domain();
-    bool accepted = peer.pixel_formats.empty() ||
-                    std::find(peer.pixel_formats.begin(),
-                              peer.pixel_formats.end(),
-                              domain) != peer.pixel_formats.end();
-    return accepted ? domain : PixelFormat::kYUV420P;
+    const PixelFormat domain = device->Domain();
+    return peer.AllowsPixelFormat(domain) ? domain : PixelFormat::kYUV420P;
 }
 
 bool DecoderNode::Prepare() {

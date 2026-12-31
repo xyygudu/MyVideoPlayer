@@ -58,8 +58,7 @@ std::vector<InputPort*> AudioMixerNode::Inputs() {
 }
 
 void AudioMixerNode::DeclareCaps() {
-    FormatCaps caps;
-    caps.media_type = MediaType::kAudio;
+    const FormatCaps caps = FormatCaps::AudioFrames();
     for (auto& input : inputs_) {
         input->port->SetCaps(caps);
     }
@@ -70,6 +69,10 @@ bool AudioMixerNode::Negotiate() {
     for (auto& input : inputs_) {
         if (!input->port->IsConnected()) {
             SPDLOG_ERROR("AudioMixerNode: an input is not connected");
+            return false;
+        }
+        if (!input->port->Format().IsAudio()) {
+            SPDLOG_ERROR("AudioMixerNode: an input is not decoded audio");
             return false;
         }
     }
@@ -142,7 +145,7 @@ void AudioMixerNode::PullInputs() {
             if (HasFlag(buf->flags(), BufferFlags::kEos)) {
                 FinishInput(i);
             } else if (buf->IsFrame()) {
-                input.audio->Write(buf->AsFrame().RawFrame(), buf->timestamp().pts);
+                input.audio->Write(buf->AsFrame(), buf->timestamp().pts);
             }
         }
     }

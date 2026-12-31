@@ -149,11 +149,17 @@ bool EncoderNode::Negotiate() {
         SPDLOG_ERROR("EncoderNode: input format is neither video nor audio");
         return false;
     }
-    media_type_ = fmt.media_type();
-
     if (!FindEncoder()) {
         return false;
     }
+    const MediaType expected =
+        (codec_->type == AVMEDIA_TYPE_AUDIO) ? MediaType::kAudio : MediaType::kVideo;
+    if (fmt.media_type() != expected) {
+        SPDLOG_ERROR("{}: input media type {} does not match encoder", name_,
+                     static_cast<int>(fmt.media_type()));
+        return false;
+    }
+    media_type_ = expected;
 
     Rational frame_rate;
     if (media_type_ == MediaType::kVideo) {
@@ -181,7 +187,7 @@ bool EncoderNode::Negotiate() {
     // Container decides where parameter sets go; read the downstream muxer's
     // requirement now so Prepare() can apply it before avcodec_open2.
     if (output_port_->Peer()) {
-        global_header_ = output_port_->Peer()->Caps().header_placement ==
+        global_header_ = output_port_->Peer()->Caps().RequiredHeaderPlacement() ==
                          HeaderPlacement::kGlobal;
     }
 
@@ -213,11 +219,11 @@ void EncoderNode::DeclareCaps() {
     }
     // Media type comes from the resolved encoder itself, not the (not yet
     // negotiated) input format — DeclareCaps runs before any node's Negotiate.
-    FormatCaps caps;
-    caps.media_type =
+    const MediaType type =
         (codec_->type == AVMEDIA_TYPE_AUDIO) ? MediaType::kAudio : MediaType::kVideo;
-    caps.codec_ids = {codec_->id};
-    output_port_->SetCaps(std::move(caps));
+    input_port_->SetCaps(type == MediaType::kAudio ? FormatCaps::AudioFrames()
+                                                   : FormatCaps::VideoFrames());
+    output_port_->SetCaps(FormatCaps::Packets(type, {codec_->id}));
 }
 
 bool EncoderNode::Prepare() {

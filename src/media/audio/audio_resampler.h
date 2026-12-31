@@ -33,18 +33,19 @@ class AudioResampler {
     /// be 0 while the resampler buffers input. Passing a null `in` drains the
     /// samples still held for rate conversion (end of stream). Returns false
     /// on failure; each new input configuration is reported only once.
-    bool Convert(const AVFrame* in, AVFrame* out);
+    /// For timestamped input, optionally report the configured filter's delay
+    /// just before accepting `in`, in output samples per channel. This is a
+    /// time offset, not the number of samples a drain will produce.
+    bool Convert(const AVFrame* in, AVFrame* out, int64_t* delay_in_output_samples = nullptr);
 
-    /// Offline encoding drains the old filter before a format change or
-    /// timestamp discontinuity, then starts a fresh filter for the new span.
+    /// Callers preserving segment tails drain the old filter before a format
+    /// change or timestamp discontinuity, then reset it for the new span.
     bool SameInput(const AVFrame* in) const;
     void Reset();
 
     /// Stretches (> 0) or compresses (< 0) the output by the fraction `ratio`
     /// for the next `out_samples` samples, like ffplay's synchronize_audio.
     void Adjust(double ratio, int out_samples);
-    /// Output samples still to come for the input converted so far.
-    int64_t Delay() const;
 
   private:
     /// Makes swr_ match `in`; false if that configuration cannot be built.

@@ -8,14 +8,22 @@ extern "C" {
 #include <libavutil/hwcontext.h>
 #include <libavutil/imgutils.h>
 }
+#include <spdlog/spdlog.h>
 
 namespace mvp {
 
 MediaFrame::MediaFrame() = default;
 
-MediaFrame::MediaFrame(AVFrame* src) {
-    if (src) {
-        av_frame_ref(frame_.get(), src);
+MediaFrame::MediaFrame(const AVFrame* src) {
+    if (!src) return;
+    if (!frame_) {
+        SPDLOG_ERROR("MediaFrame: cannot allocate frame descriptor");
+        return;
+    }
+    const int result = av_frame_ref(frame_.get(), src);
+    if (result < 0) {
+        frame_.unref();
+        SPDLOG_ERROR("MediaFrame: cannot reference frame: {}", AvErrorString(result));
     }
 }
 
@@ -27,6 +35,19 @@ MediaFrame& MediaFrame::operator=(MediaFrame&& other) noexcept = default;
 
 bool MediaFrame::IsValid() const {
     return frame_.get() && frame_.get()->data[0];
+}
+
+int64_t MediaFrame::ByteSize() const {
+    const AVFrame* frame = RawFrame();
+    if (!frame) return 0;
+    int64_t bytes = 0;
+    for (const auto* buffer : frame->buf) {
+        if (buffer) bytes += static_cast<int64_t>(buffer->size);
+    }
+    for (int i = 0; i < frame->nb_extended_buf; ++i) {
+        bytes += static_cast<int64_t>(frame->extended_buf[i]->size);
+    }
+    return bytes;
 }
 
 bool MediaFrame::IsHardware() const {
@@ -41,16 +62,17 @@ int MediaFrame::HwSwFormat() const {
 }
 
 MediaFrame TransferToSoftware(const MediaFrame& hw_frame) {
-    AVFrame* hw = hw_frame.RawFrame();
+    const AVFrame* hw = hw_frame.RawFrame();
     if (!hw || !hw->hw_frames_ctx) return MediaFrame();
-    AVFramePtr sw;
-    if (av_hwframe_transfer_data(sw.get(), hw, 0) < 0) return MediaFrame();
+    MediaFrame sw;
+    if (!sw.RawFrame() || av_hwframe_transfer_data(sw.RawFrame(), hw, 0) < 0) return MediaFrame();
     // The transfer copies pixels only; keep colorimetry etc. for presentation.
-    av_frame_copy_props(sw.get(), hw);
-    return MediaFrame(sw.get());
+    if (av_frame_copy_props(sw.RawFrame(), hw) < 0) return MediaFrame();
+    return sw;
 }
 
-AVFrame* MediaFrame::RawFrame() const { return frame_.get(); }
+AVFrame* MediaFrame::RawFrame() { return frame_.get(); }
+const AVFrame* MediaFrame::RawFrame() const { return frame_.get(); }
 
 int MediaFrame::width() const { return frame_.get() ? frame_->width : 0; }
 int MediaFrame::height() const { return frame_.get() ? frame_->height : 0; }
@@ -67,27 +89,21 @@ int MediaFrame::PlaneLinesize(int plane) const {
 }
 
 MediaFrame MediaFrame::MakeWritable() && {
-    if (!frame_.get()) return MediaFrame();
-    if (av_frame_is_writable(frame_.get())) {
-        // Already the sole owner of the underlying buffer(s) — hand off
-        // ownership directly, no extra ref, no copy.
+    if (IsValid() && av_frame_is_writable(frame_.get())) {
         return std::move(*this);
     }
-    AVFramePtr tmp;
-    av_frame_ref(tmp.get(), frame_.get());
-    av_frame_make_writable(tmp.get());
-    MediaFrame copy;
-    copy.frame_ = std::move(tmp);
-    return copy;
+    return std::as_const(*this).MakeWritable();
 }
 
 MediaFrame MediaFrame::MakeWritable() const& {
-    if (!frame_.get()) return MediaFrame();
-    AVFramePtr tmp;
-    av_frame_ref(tmp.get(), frame_.get());
-    av_frame_make_writable(tmp.get());
-    MediaFrame copy;
-    copy.frame_ = std::move(tmp);
+    if (!IsValid()) return MediaFrame();
+    MediaFrame copy(RawFrame());
+    if (!copy.IsValid()) return copy;
+    const int result = av_frame_make_writable(copy.RawFrame());
+    if (result < 0) {
+        copy.frame_.unref();
+        SPDLOG_ERROR("MediaFrame: cannot make frame writable: {}", AvErrorString(result));
+    }
     return copy;
 }
 
@@ -138,11 +154,11 @@ MediaFrame MediaFramePool::Acquire(int width, int height, int format) {
         format_ = format;
     }
 
-    AVBufferRef* buf = av_buffer_pool_get(pool_);
-    if (!buf) return MediaFrame();
-
     MediaFrame mf;
     AVFrame* frame = mf.frame_.get();
+    if (!frame) return mf;
+    AVBufferRef* buf = av_buffer_pool_get(pool_);
+    if (!buf) return mf;
     frame->format = format;
     frame->width = width;
     frame->height = height;

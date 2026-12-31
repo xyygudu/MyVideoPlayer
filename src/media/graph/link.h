@@ -9,7 +9,6 @@
 #include <optional>
 
 #include "graph/media_buffer.h"
-#include "graph/media_format.h"
 
 namespace mvp::graph {
 
@@ -41,30 +40,6 @@ class LinkCapacity {
 
     int64_t max_bytes() const { return max_bytes_; }
     int max_count() const { return max_count_; }
-
-    /// System memory a buffer occupies. Hardware frames land near 0 because
-    /// their picture data lives in GPU memory, which is what we want here.
-    static int64_t ByteSize(const MediaBuffer& buf) {
-        if (buf.IsPacket()) {
-            const AVPacketPtr& pkt = buf.AsPacket();
-            return pkt.get() ? pkt->size : 0;
-        }
-        if (buf.IsFrame()) {
-            const AVFrame* f = buf.AsFrame().RawFrame();
-            if (!f) {
-                return 0;
-            }
-            int64_t total = 0;
-            for (int i = 0; i < AV_NUM_DATA_POINTERS && f->buf[i]; ++i) {
-                total += f->buf[i]->size;
-            }
-            for (int i = 0; i < f->nb_extended_buf; ++i) {
-                total += f->extended_buf[i]->size;
-            }
-            return total;
-        }
-        return 0;  // EOS-only buffer
-    }
 
   private:
     LinkCapacity(int64_t max_bytes, int max_count)
@@ -160,9 +135,9 @@ class Link {
             return false;
         }
 
-        total_bytes_ += LinkCapacity::ByteSize(buf);
-        ++count_;
         queue_.push_back(std::move(buf));
+        total_bytes_ += queue_.back().ByteSize();
+        ++count_;
         auto ready = ready_.lock();
         lock.unlock();
         cond_pop_.notify_one();
@@ -239,7 +214,7 @@ class Link {
     MediaBuffer TakeFront(std::unique_lock<std::mutex>& lock) {
         MediaBuffer buf = std::move(queue_.front());
         queue_.pop_front();
-        total_bytes_ -= LinkCapacity::ByteSize(buf);
+        total_bytes_ -= buf.ByteSize();
         --count_;
         lock.unlock();
         cond_push_.notify_one();

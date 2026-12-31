@@ -257,7 +257,7 @@ void VideoRenderer::RenderSoftwareFrame(const MediaFrame& frame) {
 }
 
 void VideoRenderer::RenderYUV420P(const MediaFrame& frame) {
-    AVFrame* av = frame.RawFrame();
+    const AVFrame* av = frame.RawFrame();
     int fw = av->width;
     int fh = av->height;
     EnsureTexture(fw, fh, SDL_PIXELFORMAT_IYUV, FrameColorspace(av));
@@ -271,7 +271,7 @@ void VideoRenderer::RenderYUV420P(const MediaFrame& frame) {
 }
 
 void VideoRenderer::RenderNV12(const MediaFrame& frame) {
-    AVFrame* av = frame.RawFrame();
+    const AVFrame* av = frame.RawFrame();
     int fw = av->width;
     int fh = av->height;
     EnsureTexture(fw, fh, SDL_PIXELFORMAT_NV12, FrameColorspace(av));
@@ -300,7 +300,7 @@ void VideoRenderer::RenderHWFrame(const MediaFrame& frame) {
 }
 
 bool VideoRenderer::RenderBoundTexture(const MediaFrame& frame, void* texture) {
-    AVFrame* hw = frame.RawFrame();
+    const AVFrame* hw = frame.RawFrame();
     int sdl_format;
     switch (frame.HwSwFormat()) {
         case AV_PIX_FMT_NV12:
@@ -337,7 +337,7 @@ bool VideoRenderer::RenderBoundTexture(const MediaFrame& frame, void* texture) {
 }
 
 void VideoRenderer::RenderFallback(const MediaFrame& frame) {
-    AVFrame* av = frame.RawFrame();
+    const AVFrame* av = frame.RawFrame();
     if (!av) return;
 
     int fw = av->width;

@@ -71,22 +71,21 @@ void MuxNode::ResolveOutputRequirements() {
 void MuxNode::DeclareCaps() {
     ResolveOutputRequirements();
     mvp::ContainerCodecCaps codec_caps = mvp::ContainerProbe::Query(output_path_);
+    const HeaderPlacement placement =
+        needs_global_header_ ? HeaderPlacement::kGlobal : HeaderPlacement::kInBand;
     for (auto& slot : slots_) {
-        FormatCaps caps;
-        caps.media_type = slot.media_type;
-        caps.header_placement = needs_global_header_ ? HeaderPlacement::kGlobal
-                                                     : HeaderPlacement::kInBand;
         const std::vector<std::string>& names = (slot.media_type == MediaType::kVideo)
                                                      ? codec_caps.video_codecs
                                                      : codec_caps.audio_codecs;
+        std::vector<int> codec_ids;
         for (const std::string& name : names) {
             const AVCodec* codec = avcodec_find_encoder_by_name(name.c_str());
-            if (codec) caps.codec_ids.push_back(codec->id);
+            if (codec) codec_ids.push_back(codec->id);
         }
         SPDLOG_DEBUG("MuxNode: container declares {} supported codec(s) for {} port",
-                     caps.codec_ids.size(),
+                     codec_ids.size(),
                      slot.media_type == MediaType::kVideo ? "video" : "audio");
-        slot.port->SetCaps(std::move(caps));
+        slot.port->SetCaps(FormatCaps::Packets(slot.media_type, std::move(codec_ids), placement));
     }
 }
 
@@ -103,6 +102,11 @@ bool MuxNode::Negotiate() {
     for (auto& slot : slots_) {
         if (!slot.port->IsConnected()) {
             SPDLOG_ERROR("MuxNode: input port not connected");
+            return false;
+        }
+        const MediaFormat& fmt = slot.port->Format();
+        if (!fmt.IsEncoded() || fmt.media_type() != slot.media_type) {
+            SPDLOG_ERROR("MuxNode: {} input is not an encoded {} stream", slot.Name(), slot.Name());
             return false;
         }
     }

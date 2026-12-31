@@ -1,28 +1,37 @@
-## REMOVED Requirements
+# decoder-interface Specification
+
+## Purpose
+
+记录解码器从独立回调接口到媒体图节点的迁移，说明解码帧和流结束标记的交付方式。节点行为详见 [graph-transform-nodes](../graph-transform-nodes/spec.md)。
+
+## 历史记录（非现行要求）
 
 *This spec has been superseded by the MediaGraph architecture. All requirements below are removed.*
 
-### Requirement: IDecoder defines abstract decoder interface
+### IDecoder defines abstract decoder interface
 **Removed.** Replaced by `DecoderNode` implementing `INode`. Lifecycle: Negotiate/Prepare/Start/Stop. Data output: OutputPort::Push().
 
-### Requirement: IDecoder provides SetFrameCallback setter
+### IDecoder provides SetFrameCallback setter
 **Removed.** Callback pattern replaced by OutputPort::Push() push model.
 
-### Requirement: IDecoder provides SetEofCallback setter
+### IDecoder provides SetEofCallback setter
 **Removed.** EOF signaled via `BufferFlags::kEos` on MediaBuffer.
 
-### Requirement: IDecoder acquires PacketQueue via Start
+### IDecoder acquires PacketQueue via Start
 **Removed.** Data source is now InputPort + Link.
 
-### Requirement: MediaFrameCallback signature outputs MediaFrame
+### MediaFrameCallback signature outputs MediaFrame
 **Removed.** Replaced by OutputPort::Push(MediaBuffer{frame}).
 
-### Requirement: AVFrameDecoder implements IDecoder
+### AVFrameDecoder implements IDecoder
 **Removed.** Replaced by `DecoderNode : INode`.
 
-### Requirement: EofOutputCallback remains unchanged
+### EofOutputCallback remains unchanged
 **Removed.** Replaced by kEos flag on MediaBuffer.
 
+### 旧回调及场景原文（已移除）
+
+```markdown
 IDecoder 实现 SHALL 在解码出帧时通过此回调输出 MediaFrame（携带正确的 MediaType、pts）。
 
 #### Scenario: Callback delivers MediaFrame with correct type
@@ -68,3 +77,13 @@ EOF 回调签名 SHALL 保持为 `std::function<void(int serial)>`，IDecoder �
 #### Scenario: EOF callback invoked at stream end
 - **WHEN** Decoder 检测到解码流结束（receive_frame 返回 AVERROR_EOF）
 - **THEN** 调用 EofOutputCallback 传入当前 serial
+```
+
+## Requirements
+
+### Requirement: 解码输出使用节点端口
+解码节点 SHALL 按 [媒体图契约](../media-graph-core/spec.md)通过输出端口传递帧和流结束标记，不要求调用方安装旧的帧回调或 EOF 回调。
+
+#### Scenario: 解码器排空
+- **WHEN** 解码节点读到当前世代的流结束标记并成功排空
+- **THEN** 下游通过同一端口依次收到剩余帧和带当前世代的 EOS，不需要独立回调

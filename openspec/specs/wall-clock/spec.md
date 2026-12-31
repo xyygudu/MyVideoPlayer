@@ -1,4 +1,12 @@
-## ADDED Requirements
+# wall-clock Specification
+
+## Purpose
+
+描述播放时钟在各次时间戳更新之间如何使用单调时间外推，以及暂停、恢复、变速、跳转和多线程读写时的行为。
+
+下文示例中 `Set(pts)` 和 `Reset(pts)` 省略了 [Seek 世代](../seek-consistency/spec.md) 参数，分别使用当前世代和重置目标世代。
+
+## Requirements
 
 ### Requirement: Clock stores PTS with wall-time reference
 Clock SHALL 存储一个 PTS 值和设置该值时的系统时钟时间戳（wall-time）。Get() SHALL 返回 `pts + (now - last_updated) * speed`，即基于系统时间的线性外推值。
@@ -34,10 +42,10 @@ Clock SHALL 提供 `SetSpeed(double)` 接口。Get() 的外推公式中 elapsed 
 - **THEN** 返回值约为 1.0
 
 ### Requirement: Clock Reset clears state
-Clock SHALL 提供 `Reset(double pts = 0.0)` 接口，等同于 Set(pts) 但语义表示完全重置。
+Clock SHALL 通过 `Reset(double pts, int serial)` 重置时间位置并进入指定世代。早期接口 `Reset(double pts = 0.0)` 不带世代参数。
 
 #### Scenario: Reset to zero
-- **WHEN** 调用 Reset()
+- **WHEN** 将时钟重置到 `0.0` 秒
 - **THEN** Get() 返回约 0.0（加上极小 elapsed）
 
 #### Scenario: Reset to specific position

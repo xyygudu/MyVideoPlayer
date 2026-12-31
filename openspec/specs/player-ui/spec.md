@@ -1,4 +1,10 @@
-## ADDED Requirements
+# player-ui Specification
+
+## Purpose
+
+说明播放器页面如何承载原生视频窗口、播放控制栏和特效面板，以及打开文件、暂停、跳转和切换页面时的交互行为。
+
+## Requirements
 
 ### Requirement: Main window layout
 `PlayerPage`（原为 `MainWindow` 直接持有）SHALL 使用 `QSplitter(Qt::Horizontal)` 分为左右两部分：左侧为原有的视频渲染区域 + 播放控制栏（`QVBoxLayout` 容器，布局不变），右侧为 `EffectPanel`（`QTabWidget` 承载，详见 effect-panel-ui 能力）。`PlayerPage` 作为一个独立页面被 `app-shell-ui` 的 `QStackedWidget` 持有，不再是应用的顶层中心控件；播放行为本身不变，仅宿主容器从 `MainWindow` 变为 `PlayerPage`。

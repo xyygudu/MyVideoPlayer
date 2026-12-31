@@ -12,22 +12,18 @@ AudioMixTimeline::AudioMixTimeline(int inputs, int channels, int64_t tolerance)
     }
 }
 
-void AudioMixTimeline::Write(int input, const float* const* planes, int count, int64_t start) {
+int64_t AudioMixTimeline::Write(int input, const float* const* planes, int count, int64_t start) {
     Track& track = tracks_[static_cast<size_t>(input)];
-    int64_t skip = 0;
-    if (track.end != kNoEnd) {
-        if (std::llabs(start - track.end) <= tolerance_) {
-            start = track.end;  // Jitter: continue seamlessly
-        } else if (start < track.end) {
-            skip = track.end - start;  // Overlap: keep what is already there
-        }
+    if (track.last_input_end != kNoEnd && std::llabs(start - track.last_input_end) <= tolerance_) {
+        start = track.last_input_end;  // Jitter: continue seamlessly.
     }
-    skip = std::max(skip, read_position_ - start);  // Too late for these
-    if (skip >= count) {
-        track.end = std::max(track.end, start + count);
-        return;
-    }
-    const int64_t first = start + skip;
+    // A late block and its tail share an input clock. Neither can move the
+    // end of already mixed or buffered audio backwards.
+    track.last_input_end = start + count;
+    const int64_t first = std::max(start, BufferedEnd(input));
+    if (first >= track.last_input_end) return track.last_input_end;
+
+    const int64_t skip = first - start;
     const auto offset = static_cast<size_t>(first - read_position_);
     const auto kept = static_cast<size_t>(count - skip);
     for (int c = 0; c < channels_; ++c) {
@@ -37,12 +33,13 @@ void AudioMixTimeline::Write(int input, const float* const* planes, int count, i
         }
         std::copy_n(planes[c] + skip, kept, samples.begin() + static_cast<ptrdiff_t>(offset));
     }
-    track.end = first + static_cast<int64_t>(kept);
+    return track.last_input_end;
 }
 
 int64_t AudioMixTimeline::BufferedEnd(int input) const {
-    const Track& track = tracks_[static_cast<size_t>(input)];
-    return std::max(track.end, read_position_);
+    // All channels cover the same interval, including silence in gaps.
+    const auto& channels = tracks_[static_cast<size_t>(input)].channels;
+    return read_position_ + (channels.empty() ? 0 : static_cast<int64_t>(channels.front().size()));
 }
 
 void AudioMixTimeline::MixNext(float* const* out, int count, const float* gains, float* peaks) {

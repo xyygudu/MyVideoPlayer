@@ -86,7 +86,9 @@ class MediaBuffer {
     // --- Type queries ---
     bool IsPacket() const;
     bool IsFrame() const;
-    bool IsValid() const;  // Has a non-empty payload
+    bool IsValid() const;  // Usable payload or EOS marker
+    /// Per-entry byte charge for backpressure. Empty and EOS-only buffers cost zero bytes.
+    int64_t ByteSize() const;
 
     // --- Type-safe payload access ---
     AVPacketPtr& AsPacket();

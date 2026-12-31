@@ -122,8 +122,19 @@ AudioSinkNode SHALL 提供：
 - **THEN** sample_rate 与 channels 从输入端口格式解析完成，Prepare() 直接用其打开 SDL 设备
 
 #### Scenario: Missing audio params fails negotiation
-- **WHEN** 输入端口格式既非 AudioFormat 也不含可用的 codec_params
+- **WHEN** 输入端口未连接，或已发布格式不是已解码音频，或采样率/声道数无效
 - **THEN** Negotiate() 记录 ERROR 并返回 false
+
+### Requirement: 音频播放端拒绝用编码参数代替原始帧格式
+音频播放端 SHALL 声明只接收原始音频帧，并在协商时检查已发布的实际输入格式。即使能从编码参数获取有效的采样率和声道布局，播放端也 SHALL NOT 将压缩包当作已解码的音频帧。
+
+#### Scenario: 未声明能力的上游实际提供压缩音频
+- **WHEN** 上游未声明能力，随后发布了包含采样率和声道布局的压缩音频格式
+- **THEN** 音频播放端在自身协商时拒绝该输入，不进入设备准备或播放循环
+
+#### Scenario: 解码器尚不能确定样本格式
+- **WHEN** 已解码的音频有有效采样率和声道数，但实际采样格式要等首帧到达才能确定
+- **THEN** 播放端按已有采样率和声道数协商，不因采样格式暂未确定而拒绝，收到帧后按实际格式转换
 
 ### Requirement: FileSinkNode writes data to file
 系统 SHALL 定义 `FileSinkNode`（Sink 类型），用于转码场景的最终输出。

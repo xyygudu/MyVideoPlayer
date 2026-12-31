@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <future>
 #include <memory>
 #include <string>
 #include <thread>
@@ -125,6 +126,26 @@ TEST(BgraConverterTest, FollowsBt709WithLeftSitedChroma) {
     }
 }
 
+TEST(GpuDeviceTest, ByteAccountingLeavesTheTextureOnTheDevice) {
+    const auto device = PrimaryDevice();
+    if (!device) GTEST_SKIP() << "no suitable GPU";
+    const auto pool = gpu::d3d11::CreateRenderFramePool(device->DeviceRef(), AV_PIX_FMT_BGRA, 64, 32);
+    ASSERT_TRUE(pool);
+    const MediaBuffer buffer(OnGpu(device.get(), pool.get(), Picture(64, 32, [](int, int) { return 0x123456u; })));
+    const MediaFrame& frame = buffer.AsFrame();
+    ASSERT_TRUE(frame.IsHardware());
+    const auto* texture = frame.PlaneData(0);
+    const auto* allocation = frame.RawFrame()->buf[0];
+    ASSERT_NE(allocation, nullptr);
+    EXPECT_EQ(buffer.ByteSize(), allocation->size);
+    EXPECT_LT(buffer.ByteSize(), 64 * 32 * 4);
+    EXPECT_EQ(frame.PlaneData(0), texture);
+    EXPECT_TRUE(frame.IsHardware());
+    const MediaFrame downloaded = TransferToSoftware(frame);
+    ASSERT_TRUE(downloaded.IsValid());
+    EXPECT_EQ(PixelAt(downloaded, 0, 0), 0x123456u);
+}
+
 TEST(GpuDeviceTest, WritePixelsClipsToTheFrame) {
     const auto device = PrimaryDevice();
     if (!device) GTEST_SKIP() << "no suitable GPU";
@@ -174,7 +195,8 @@ class FeedNode : public graph::INode {
 /// Keeps the frames it receives; read them after the graph stopped.
 class KeepNode : public graph::INode {
   public:
-    std::vector<MediaFrame> frames;
+    std::vector<MediaBuffer> buffers;
+    std::promise<int> eos;
 
     bool Negotiate() override { return true; }
     bool Prepare() override { return true; }
@@ -182,7 +204,11 @@ class KeepNode : public graph::INode {
     void Stop() override {}
     void Flush() override {}
     void Process(MediaBuffer input, OutputCallback) override {
-        if (input.IsFrame()) frames.push_back(std::move(input.AsFrame()));
+        if (graph::HasFlag(input.flags(), graph::BufferFlags::kEos)) {
+            eos.set_value(input.serial());
+        } else {
+            buffers.push_back(std::move(input));
+        }
     }
     std::vector<graph::InputPort*> Inputs() override { return {&input_}; }
     std::vector<graph::OutputPort*> Outputs() override { return {}; }
@@ -222,10 +248,58 @@ MediaFrame Composite(const std::shared_ptr<gpu::GpuDevice>& device, const MediaF
     overlay->Push(MediaBuffer(std::move(camera), graph::Timestamp{0.0}));
     main->Push(MediaBuffer(device ? OnGpu(device.get(), pool.get(), screen) : MediaFrame(screen.RawFrame()),
                                   graph::Timestamp{0.0}));
-    std::this_thread::sleep_for(200ms);
+    main->Push(MediaBuffer::MakeEos(0));
+    EXPECT_EQ(keep->eos.get_future().wait_for(5s), std::future_status::ready);
     graph.Stop();
-    if (keep->frames.empty()) return MediaFrame();
-    return device ? TransferToSoftware(keep->frames[0]) : std::move(keep->frames[0]);
+    if (keep->buffers.empty()) return MediaFrame();
+    MediaFrame& result = keep->buffers.front().AsFrame();
+    return device ? TransferToSoftware(result) : std::move(result);
+}
+
+TEST(VideoCompositorTest, FailedWritableCopyForwardsTheOriginalThenResumesDrawing) {
+    graph::MediaGraph pipeline;
+    const auto bgra = graph::MediaFormat::Video(128, 96, PixelFormat::kRGB32);
+    auto* screen = pipeline.AddNode(std::make_unique<FeedNode>(bgra));
+    auto* camera = pipeline.AddNode(std::make_unique<FeedNode>(bgra));
+    auto* compositor = pipeline.AddNode(std::make_unique<graph::VideoCompositorNode>(CameraOverlayOptions{}));
+    auto* sink = static_cast<KeepNode*>(pipeline.AddNode(std::make_unique<KeepNode>()));
+    const auto capacity = graph::LinkCapacity::ForFrames(4);
+    ASSERT_TRUE(pipeline.Connect(screen->Outputs()[0], compositor->Inputs()[0], capacity));
+    ASSERT_TRUE(pipeline.Connect(camera->Outputs()[0], compositor->Inputs()[1], capacity));
+    ASSERT_TRUE(pipeline.Connect(compositor->Outputs()[0], sink->Inputs()[0], capacity));
+    ASSERT_TRUE(pipeline.Open() && pipeline.Negotiate() && pipeline.Prepare());
+    pipeline.Flush();  // Exercise a nonzero epoch.
+    const int epoch = pipeline.SeekEpoch();
+    const MediaFrame original = Picture(128, 96, [](int, int) { return 0u; });
+    MediaFrame shared(original.RawFrame());
+    shared.RawFrame()->format = AV_PIX_FMT_NONE;  // Force the copy allocation to fail.
+    MediaBuffer first(std::move(shared), {1.0, {1, 30}}, graph::BufferFlags::kKeyFrame);
+    first.set_serial(epoch);
+    MediaBuffer second(MediaFrame(original.RawFrame()), {1.1});
+    second.set_serial(epoch);
+    MediaBuffer overlay(Picture(128, 96, [](int, int) { return 0x123456u; }), {1.0});
+    overlay.set_serial(epoch);
+    auto eos = sink->eos.get_future();
+    ASSERT_TRUE(pipeline.Start());
+    camera->Outputs()[0]->Push(std::move(overlay));
+    screen->Outputs()[0]->Push(std::move(first));
+    screen->Outputs()[0]->Push(std::move(second));
+    screen->Outputs()[0]->Push(MediaBuffer::MakeEos(epoch));
+    const auto status = eos.wait_for(5s);
+    pipeline.Stop();
+    ASSERT_EQ(status, std::future_status::ready);
+    EXPECT_EQ(eos.get(), epoch);
+    ASSERT_EQ(sink->buffers.size(), 2u);
+    const auto& out = sink->buffers.front();
+    ASSERT_TRUE(out.IsFrame() && out.AsFrame().IsValid());
+    EXPECT_EQ(out.AsFrame().PlaneData(0), original.PlaneData(0));
+    EXPECT_DOUBLE_EQ(out.timestamp().pts, 1.0);
+    EXPECT_EQ(out.timestamp().time_base.den, 30);
+    EXPECT_EQ(out.flags(), graph::BufferFlags::kKeyFrame);
+    EXPECT_EQ(out.serial(), epoch);
+    EXPECT_EQ(PixelAt(original, 104, 76), 0u);
+    ASSERT_TRUE(sink->buffers.back().IsValid());
+    EXPECT_EQ(PixelAt(sink->buffers.back().AsFrame(), 104, 76), 0x123456u);
 }
 
 TEST(VideoCompositorTest, DrawsTheSamePictureOnTheGpuAsInMemory) {

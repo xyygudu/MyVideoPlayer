@@ -59,6 +59,10 @@ Passive 节点在上游线程中被同步调用 Process()。使用回调而非�
 - kTransform：>=1 个输入端口，>=1 个输出端口
 - kSink：>=1 个输入端口，无输出端口
 
+#### Scenario: 节点角色与端口方向一致
+- **WHEN** 建立采集源、编码器和封装输出组成的录制分支
+- **THEN** 采集源只输出，角色为 `kSource`；编码器既接收又输出，角色为 `kTransform`；封装输出只接收，角色为 `kSink`
+
 ### Requirement: ThreadingMode selects execution strategy
 系统 SHALL 定义 `enum class ThreadingMode { kPassive, kActive }`。
 kPassive 节点不拥有独立线程，在上游 Active 节点的 Push 路径中被同步调用。

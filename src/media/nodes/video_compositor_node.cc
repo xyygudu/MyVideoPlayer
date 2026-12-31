@@ -43,13 +43,12 @@ VideoCompositorNode::VideoCompositorNode(CameraOverlayOptions options)
 VideoCompositorNode::~VideoCompositorNode() { Stop(); }
 
 void VideoCompositorNode::DeclareCaps() {
-    FormatCaps caps;
-    caps.media_type = MediaType::kVideo;
-    caps.pixel_formats = {PixelFormat::kRGB32};
-    overlay_input_->SetCaps(caps);
+    overlay_input_->SetCaps(FormatCaps::VideoFrames({PixelFormat::kRGB32}));
+    std::vector<PixelFormat> main_formats{PixelFormat::kRGB32};
     if (const gpu::GpuDevice* device = graph_ ? graph_->GpuDevice() : nullptr) {
-        caps.pixel_formats.push_back(device->Domain());
+        main_formats.push_back(device->Domain());
     }
+    const FormatCaps caps = FormatCaps::VideoFrames(std::move(main_formats));
     main_input_->SetCaps(caps);
     output_port_->SetCaps(caps);
 }
@@ -62,6 +61,11 @@ bool VideoCompositorNode::Negotiate() {
     const MediaFormat& main = main_input_->Format();
     if (!main.IsVideo() || !IsBgra(main.AsVideo())) {
         SPDLOG_ERROR("VideoCompositorNode: the main input is not BGRA video");
+        return false;
+    }
+    const MediaFormat& overlay = overlay_input_->Format();
+    if (!overlay.IsVideo() || overlay.AsVideo().pixel_format != PixelFormat::kRGB32) {
+        SPDLOG_ERROR("VideoCompositorNode: the overlay input is not software BGRA video");
         return false;
     }
     canvas_width_ = main.AsVideo().width;
@@ -113,12 +117,13 @@ void VideoCompositorNode::ComposeLoop() {
             continue;
         }
         DrainOverlay();
-        // The screen frame is referenced by this buffer only: no copy.
+        // A failed copy leaves the original in the buffer: skip just this overlay.
         MediaFrame canvas = std::move(buf->AsFrame()).MakeWritable();
-        DrawOverlay(canvas, buf->timestamp().pts);
-        MediaBuffer out(std::move(canvas), buf->timestamp(), buf->flags());
-        out.set_serial(buf->serial());
-        if (!output_port_->Push(std::move(out))) {
+        if (canvas.IsValid()) {
+            DrawOverlay(canvas, buf->timestamp().pts);
+            buf->AsFrame() = std::move(canvas);
+        }
+        if (!output_port_->Push(std::move(*buf))) {
             return;
         }
     }

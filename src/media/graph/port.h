@@ -78,11 +78,11 @@ class OutputPort {
     explicit OutputPort(INode* owner) : owner_(owner) {}
 
     /// Connect this output to a downstream input port.
-    /// Creates a Link between them if both nodes are Active.
+    /// Creates a Link if the downstream node is Active.
     /// @param capacity  Buffering limits for that Link. No default: forgetting
     ///                  it must be a compile error, not a silent loss of
     ///                  backpressure.
-    /// Returns false if format caps are incompatible.
+    /// Returns false for a null peer. Caps are checked later by MediaGraph::Negotiate.
     bool Connect(InputPort* peer, LinkCapacity capacity);
 
     /// Push a buffer to the downstream node.

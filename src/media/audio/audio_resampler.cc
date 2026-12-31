@@ -82,10 +82,17 @@ bool AudioResampler::EnsureConfigured(const AVFrame* in) {
     return true;
 }
 
-bool AudioResampler::Convert(const AVFrame* in, AVFrame* out) {
+bool AudioResampler::Convert(const AVFrame* in, AVFrame* out, int64_t* delay_in_output_samples) {
+    if (!out) {
+        SPDLOG_ERROR("AudioResampler: missing output frame");
+        return false;
+    }
     av_frame_unref(out);
     if (in && !EnsureConfigured(in)) {
         return false;
+    }
+    if (delay_in_output_samples) {
+        *delay_in_output_samples = in ? swr_get_delay(swr_, out_rate_) : 0;
     }
     if (!swr_) {
         return true;  // Draining before any input: nothing is buffered.
@@ -130,7 +137,5 @@ void AudioResampler::Adjust(double ratio, int out_samples) {
         SPDLOG_WARN("AudioResampler: adjusting the rate failed: {}", AvErrorString(ret));
     }
 }
-
-int64_t AudioResampler::Delay() const { return swr_ ? swr_get_delay(swr_, out_rate_) : 0; }
 
 }  // namespace mvp

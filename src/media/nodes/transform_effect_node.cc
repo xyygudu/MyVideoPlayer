@@ -30,11 +30,17 @@ TransformEffectNode::TransformEffectNode(bool allow_gpu) : allow_gpu_(allow_gpu)
 TransformEffectNode::~TransformEffectNode() = default;
 
 void TransformEffectNode::DeclareCaps() {
-    // Format-transparent node: relay the downstream constraint upstream so
-    // the producer negotiates a format the whole remaining chain accepts.
+    // Format-transparent over raw video frames: narrow with compatible
+    // downstream video constraints, but never relay packet or audio caps.
+    const FormatCaps base = FormatCaps::VideoFrames();
+    output_port_->SetCaps(base);
     if (output_port_->IsConnected()) {
-        input_port_->SetCaps(output_port_->Peer()->Caps());
+        if (const auto relayed = FormatCaps::Intersect(base, output_port_->Peer()->Caps())) {
+            input_port_->SetCaps(*relayed);
+            return;
+        }
     }
+    input_port_->SetCaps(base);
 }
 
 bool TransformEffectNode::Negotiate() {
@@ -42,7 +48,12 @@ bool TransformEffectNode::Negotiate() {
         SPDLOG_ERROR("TransformEffectNode: input port not connected");
         return false;
     }
-    output_port_->SetFormat(input_port_->Format());
+    const MediaFormat& fmt = input_port_->Format();
+    if (!fmt.IsVideo()) {
+        SPDLOG_ERROR("TransformEffectNode: input format is not video frames");
+        return false;
+    }
+    output_port_->SetFormat(fmt);
     return true;
 }
 

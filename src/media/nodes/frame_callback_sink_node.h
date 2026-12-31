@@ -11,8 +11,7 @@
 #include "graph/node.h"
 #include "graph/port.h"
 #include "mvp/captured_frame.h"
-
-struct SwsContext;
+#include "video/frame_capture.h"
 
 namespace mvp::graph {
 
@@ -40,6 +39,10 @@ class FrameCallbackSinkNode : public INode {
     NodeState State() const override { return state_; }
     std::string Name() const override { return "FrameCallbackSinkNode"; }
 
+  protected:
+    /// Returns the number of RGBA rows written, or a negative conversion error.
+    virtual int ScaleToRgba(const MediaFrame& src, CapturedFrame& out);
+
   private:
     void DeliverLoop();
     bool Convert(const MediaBuffer& buf, CapturedFrame* out);
@@ -50,7 +53,7 @@ class FrameCallbackSinkNode : public INode {
     NodeState state_{NodeState::kIdle};
     std::thread thread_;
     std::atomic<bool> running_{false};
-    SwsContext* sws_{nullptr};  // Sink thread only
+    RgbaConverter converter_;  // Sink thread only
 };
 
 }  // namespace mvp::graph

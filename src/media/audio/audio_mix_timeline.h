@@ -25,7 +25,9 @@ class AudioMixTimeline {
     AudioMixTimeline(int inputs, int channels, int64_t tolerance);
 
     /// `planes[c]` holds `count` samples of channel c starting at `start`.
-    void Write(int input, const float* const* planes, int count, int64_t start);
+    /// Returns this block's aligned end, even if the entire block was dropped.
+    /// Its filter tail follows that position, not BufferedEnd() or ReadPosition().
+    int64_t Write(int input, const float* const* planes, int count, int64_t start);
 
     /// Where the samples written by `input` end; ReadPosition() when it has
     /// nothing buffered.
@@ -41,7 +43,7 @@ class AudioMixTimeline {
 
     struct Track {
         std::vector<std::vector<float>> channels;  // Samples from ReadPosition() on
-        int64_t end{kNoEnd};                       // Where the last write ended
+        int64_t last_input_end{kNoEnd};            // Jitter reference, not the buffered extent
     };
 
     const int channels_;

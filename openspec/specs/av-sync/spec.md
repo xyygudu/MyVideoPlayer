@@ -1,4 +1,10 @@
-﻿## Requirements
+﻿# av-sync Specification
+
+## Purpose
+
+说明媒体图如何选择主时钟、扣除设备尚未播放的缓冲时长，以及视频输出在有无外部参考时基时如何决定显示节奏。
+
+## Requirements
 
 ### Requirement: 主时钟报告已呈现位置
 提供时基的节点 SHALL 报告**用户已经感知到**的位置，而非节点已提交给外部设备的位置。二者之间的设备缓冲时长 SHALL 被扣除。

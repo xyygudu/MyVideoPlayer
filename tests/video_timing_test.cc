@@ -40,9 +40,17 @@ TEST(DemuxSelectionTest, AudioOnlyUsesPortZeroForFormatPacketsAndEos) {
     InputPort* input = receiver.Inputs().front();
     ASSERT_TRUE(output->Connect(input, LinkCapacity::ForPackets()));
     ASSERT_TRUE(demux.Open());
+    // Reverse topological order: DecoderNode declares caps before DemuxNode publishes format.
+    receiver.DeclareCaps();
+    demux.DeclareCaps();
+    EXPECT_TRUE(output->Caps().IsPacket());
+    EXPECT_EQ(output->Caps().media_type(), MediaType::kAudio);
+    EXPECT_TRUE(FormatCaps::Compatible(output->Caps(), input->Caps()));
     ASSERT_TRUE(demux.Negotiate());
     ASSERT_EQ(input->Format().media_type(), MediaType::kAudio);
     ASSERT_TRUE(input->Format().IsEncoded());
+    ASSERT_TRUE(receiver.Negotiate());
+    EXPECT_EQ(receiver.Outputs().front()->Format().AsAudio().sample_format, SampleFormat::kUnknown);
     ASSERT_TRUE(demux.Prepare());
     ASSERT_TRUE(demux.Start());
     int packets = 0;

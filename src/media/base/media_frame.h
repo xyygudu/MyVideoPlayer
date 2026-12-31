@@ -1,6 +1,8 @@
 #ifndef MVP_BASE_MEDIA_FRAME_H_
 #define MVP_BASE_MEDIA_FRAME_H_
 
+#include <cstdint>
+
 #include "base/ffmpeg_utils.h"
 
 struct AVFrame;
@@ -48,16 +50,13 @@ enum class SampleFormat {
 /// Internal frame payload for pipeline transport: owns an AVFrame and exposes
 /// its pixel/sample planes. Move-only.
 ///
-/// Carries no timestamp and no media type — both are transport metadata owned
-/// by MediaBuffer. `RawFrame()->pts` is only meaningful at the FFmpeg
-/// boundaries (decoder output, encoder input); frames minted by MediaFramePool
-/// mid-pipeline leave it at AV_NOPTS_VALUE.
-///
-/// NOT exposed in public API — VideoFrame/AudioFrame remain the public types.
+/// MediaBuffer carries the presentation time; the port describes the media
+/// type. Only codec boundaries use native timestamps on the underlying frame.
 class MediaFrame {
   public:
     MediaFrame();
-    explicit MediaFrame(AVFrame* src);
+    /// Acquires its own reference to the borrowed frame. Invalid on failure.
+    explicit MediaFrame(const AVFrame* src);
     ~MediaFrame();
 
     MediaFrame(MediaFrame&& other) noexcept;
@@ -67,6 +66,9 @@ class MediaFrame {
     MediaFrame& operator=(const MediaFrame&) = delete;
 
     bool IsValid() const;
+
+    /// Sum of referenced buffer sizes, not plane sizes or GPU texture storage.
+    int64_t ByteSize() const;
 
     /// True when pixel data lives in GPU memory (a hardware-domain frame).
     bool IsHardware() const;
@@ -82,15 +84,17 @@ class MediaFrame {
     uint8_t* PlaneData(int plane);
     int PlaneLinesize(int plane) const;
 
-    // Consumes *this. If the underlying AVFrame is uniquely referenced,
-    // ownership is moved out directly (zero-copy). Otherwise falls back to
-    // a deep copy, same as the const& overload below.
+    // Transfers a writable frame without copying; otherwise makes an independent
+    // copy. Both overloads return an invalid frame on failure and leave *this intact.
     [[nodiscard]] MediaFrame MakeWritable() &&;
     // Leaves *this unchanged. Always returns an independent deep copy,
     // since the caller keeps using the original frame afterward.
     [[nodiscard]] MediaFrame MakeWritable() const&;
 
-    AVFrame* RawFrame() const;
+    /// Borrows the descriptor; neither overload grants exclusive access to
+    /// shared pixels or samples. Use MakeWritable() before editing shared data.
+    AVFrame* RawFrame();
+    const AVFrame* RawFrame() const;
 
   private:
     friend class MediaFramePool;  // Acquire() assembles a MediaFrame's AVFrame directly

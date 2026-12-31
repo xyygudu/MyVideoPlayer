@@ -49,11 +49,17 @@ bool LiveSourceNode::Open() {
         state_ = NodeState::kError;
         return false;
     }
-    FormatCaps caps;
-    caps.media_type = format_.media_type();
-    output_port_->SetCaps(std::move(caps));
+    DeclareCaps();
     state_ = NodeState::kOpened;
     return true;
+}
+
+void LiveSourceNode::DeclareCaps() {
+    if (format_.media_type() == MediaType::kAudio) {
+        output_port_->SetCaps(FormatCaps::AudioFrames());
+    } else if (format_.media_type() == MediaType::kVideo) {
+        output_port_->SetCaps(FormatCaps::VideoFrames());
+    }
 }
 
 ClockOffer LiveSourceNode::ProvideClock() { return {clock_, kLiveClockPriority}; }

@@ -49,6 +49,7 @@ class AudioSinkNode : public INode {
     ~AudioSinkNode() override;
 
     // --- INode interface ---
+    void DeclareCaps() override;
     bool Negotiate() override;
     bool Prepare() override;
     bool Start() override;

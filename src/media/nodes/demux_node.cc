@@ -82,6 +82,16 @@ bool DemuxNode::Open() {
     return true;
 }
 
+void DemuxNode::DeclareCaps() {
+    const auto [video, audio] = StreamPorts();
+    if (video) {
+        video->SetCaps(FormatCaps::Packets(MediaType::kVideo));
+    }
+    if (audio) {
+        audio->SetCaps(FormatCaps::Packets(MediaType::kAudio));
+    }
+}
+
 bool DemuxNode::Negotiate() {
     if (!format_ctx_) {
         SPDLOG_ERROR("DemuxNode: Negotiate before Open");

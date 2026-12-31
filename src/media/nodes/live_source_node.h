@@ -49,6 +49,7 @@ class LiveSourceNode : public INode {
     ~LiveSourceNode() override;
 
     bool Open() final;
+    void DeclareCaps() override;
     ClockOffer ProvideClock() override;
     bool Negotiate() override;
     bool Prepare() override;

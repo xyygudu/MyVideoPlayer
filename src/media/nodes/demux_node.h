@@ -57,6 +57,7 @@ class DemuxNode : public INode {
 
     // --- INode interface ---
     bool Open() override;
+    void DeclareCaps() override;
     bool Negotiate() override;
     bool Prepare() override;
     bool Start() override;

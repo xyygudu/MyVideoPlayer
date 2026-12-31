@@ -41,11 +41,17 @@ ColorEffectNode::ColorEffectNode(bool allow_gpu) : allow_gpu_(allow_gpu) {
 ColorEffectNode::~ColorEffectNode() = default;
 
 void ColorEffectNode::DeclareCaps() {
-    // Format-transparent node: relay the downstream constraint upstream so
-    // the producer negotiates a format the whole remaining chain accepts.
+    // Format-transparent over raw video frames: narrow with compatible
+    // downstream video constraints, but never relay packet or audio caps.
+    const FormatCaps base = FormatCaps::VideoFrames();
+    output_port_->SetCaps(base);
     if (output_port_->IsConnected()) {
-        input_port_->SetCaps(output_port_->Peer()->Caps());
+        if (const auto relayed = FormatCaps::Intersect(base, output_port_->Peer()->Caps())) {
+            input_port_->SetCaps(*relayed);
+            return;
+        }
     }
+    input_port_->SetCaps(base);
 }
 
 bool ColorEffectNode::Negotiate() {
@@ -53,7 +59,12 @@ bool ColorEffectNode::Negotiate() {
         SPDLOG_ERROR("ColorEffectNode: input port not connected");
         return false;
     }
-    output_port_->SetFormat(input_port_->Format());
+    const MediaFormat& fmt = input_port_->Format();
+    if (!fmt.IsVideo()) {
+        SPDLOG_ERROR("ColorEffectNode: input format is not video frames");
+        return false;
+    }
+    output_port_->SetFormat(fmt);
     return true;
 }
 
@@ -163,18 +174,12 @@ void ColorEffectNode::ProcessOnCpu(MediaBuffer input, OutputCallback& emit, floa
     // Hardware frames reach here only without a usable GPU pass; they are
     // downloaded at the node boundary.
     MediaFrame& src = input.AsFrame();
-    bool from_hw = src.IsHardware();
-    MediaFrame mf;
-    if (from_hw) {
-        mf = TransferToSoftware(src);
-        if (!mf.IsValid()) {
-            SPDLOG_WARN("ColorEffectNode: hw frame download failed");
-            emit(std::move(input));
-            return;
-        }
-    } else {
-        mf = std::move(src).MakeWritable();
-        if (!mf.IsValid()) { emit(std::move(input)); return; }
+    const bool from_hw = src.IsHardware();
+    MediaFrame mf = from_hw ? TransferToSoftware(src) : std::move(src).MakeWritable();
+    if (!mf.IsValid()) {
+        if (from_hw) SPDLOG_WARN("ColorEffectNode: hw frame download failed");
+        if (src.IsValid()) emit(std::move(input));
+        return;
     }
 
     if (!IsPlanarYuvPixelFormat(mf.format())) {
@@ -183,16 +188,12 @@ void ColorEffectNode::ProcessOnCpu(MediaBuffer input, OutputCallback& emit, floa
                         mf.format());
             logged_unsupported_format_ = true;
         }
-        if (from_hw) {
-            emit(std::move(input));  // Keep the zero-copy hw frame untouched.
-        } else {
-            emit(MediaBuffer(std::move(mf), input.timestamp(), input.flags()));
-        }
-        return;
+        if (!from_hw) src = std::move(mf);
+    } else {
+        ApplyColorLut(mf, b, c, s);
+        src = std::move(mf);
     }
-
-    ApplyColorLut(mf, b, c, s);
-    emit(MediaBuffer(std::move(mf), input.timestamp(), input.flags()));
+    emit(std::move(input));
 }
 
 }  // namespace mvp::graph

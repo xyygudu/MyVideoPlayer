@@ -101,17 +101,19 @@ class SteadyMicrophone : public capture::AudioSource {
     void Close() override {}
     int SampleRate() const override { return 48000; }
     int Channels() const override { return 2; }
-    int SampleFormat() const override { return AV_SAMPLE_FMT_FLT; }
+    SampleFormat Format() const override { return SampleFormat::kFloat; }
     std::string Description() const override { return "steady microphone"; }
-    ReadStatus Read(const PacketSink& sink) override {
-        AVFramePtr frame;
-        frame->format = AV_SAMPLE_FMT_FLT;
-        frame->sample_rate = 48000;
-        frame->nb_samples = 480;
-        av_channel_layout_default(&frame->ch_layout, 2);
-        av_frame_get_buffer(frame.get(), 0);
-        std::fill_n(reinterpret_cast<float*>(frame->data[0]), 960, 0.5f);
-        sink(frame.get(), 0.01);
+    ReadStatus Read(const FrameSink& sink) override {
+        MediaFrame frame;
+        auto* raw = frame.RawFrame();
+        if (!raw) return ReadStatus::kLost;
+        raw->format = AV_SAMPLE_FMT_FLT;
+        raw->sample_rate = SampleRate();
+        raw->nb_samples = 480;
+        av_channel_layout_default(&raw->ch_layout, Channels());
+        if (av_frame_get_buffer(raw, 0) < 0) return ReadStatus::kLost;
+        std::fill_n(reinterpret_cast<float*>(frame.PlaneData(0)), raw->nb_samples * Channels(), 0.5f);
+        sink(std::move(frame), 0.01);
         return ReadStatus::kOk;
     }
 };

@@ -70,6 +70,28 @@ TEST(AudioResamplerTest, FollowsInputChangesWithAFixedOutput) {
     EXPECT_GT(out->nb_samples, 0);
 }
 
+TEST(AudioResamplerTest, ReportsDelayBeforeConversionButAfterInputReconfiguration) {
+    const AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+    AudioResampler switching(AV_SAMPLE_FMT_FLTP, 48000, stereo, /*adjustable=*/true);
+    AudioResampler fresh(AV_SAMPLE_FMT_FLTP, 48000, stereo, /*adjustable=*/true);
+    auto first = MakeSilence(44100, stereo, AV_SAMPLE_FMT_FLT, 441);
+    auto next = MakeSilence(48000, stereo, AV_SAMPLE_FMT_S16, 480);
+    FramePtr out(av_frame_alloc());
+    int64_t delay = -1;
+    ASSERT_TRUE(switching.Convert(first.get(), out.get(), &delay));
+    EXPECT_EQ(delay, 0);
+    const int held = 480 - out->nb_samples;
+    ASSERT_GT(held, 0);
+    ASSERT_TRUE(switching.Convert(first.get(), out.get(), &delay));
+    EXPECT_EQ(delay, held);  // 441 samples at 44.1 kHz are exactly 480 output samples.
+
+    int64_t fresh_delay = -1;
+    ASSERT_TRUE(fresh.Convert(next.get(), out.get(), &fresh_delay));
+    ASSERT_EQ(fresh_delay, 0);
+    ASSERT_TRUE(switching.Convert(next.get(), out.get(), &delay));
+    EXPECT_EQ(delay, fresh_delay);
+}
+
 TEST(AudioResamplerTest, DrainWithoutInputIsANoOp) {
     const AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
     AudioResampler resampler(AV_SAMPLE_FMT_S16, 48000, stereo);

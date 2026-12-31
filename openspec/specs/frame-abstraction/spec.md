@@ -1,13 +1,23 @@
-﻿## Requirements
+﻿# frame-abstraction Specification
 
-### Requirement: VideoFrame and AudioFrame remain public API types
-VideoFrame 和 AudioFrame SHALL 保持其现有接口完全不变。内部构造路径 SHALL 保持 MakeVideoFrame/MakeAudioFrame 工厂函数，调用位置从 FrameQueue 消费端变为 SinkNode 中。
+## Purpose
 
-### Requirement: FrameQueue de-templated into Link
-FrameQueue 模板类的功能 SHALL 被 Link 模板替代。FrameQueue 的 QueueEntry 概念提升到 MediaBuffer 层面（payload + serial + flags）。
+定义媒体帧的平面访问、写时复制和帧池复用约定。帧的所有权和传输元数据分工见 [media-frame](../media-frame/spec.md)。
 
-### Requirement: Format mapping resides at render boundary
-像素格式映射和采样格式映射 SHALL 在 MakeVideoFrame/MakeAudioFrame 工厂函数中执行，不在管线传输层中执行。
+## 历史记录（非现行要求）
+
+[移除帧包装类型](../../changes/archive/2026-07-11-remove-frame-wrappers/design.md)和 [Link 去模板化](../link-capacity/spec.md)之前的过渡方案如下：
+
+> **VideoFrame and AudioFrame remain public API types**
+> VideoFrame 和 AudioFrame SHALL 保持其现有接口完全不变。内部构造路径 SHALL 保持 MakeVideoFrame/MakeAudioFrame 工厂函数，调用位置从 FrameQueue 消费端变为 SinkNode 中。
+>
+> **FrameQueue de-templated into Link**
+> FrameQueue 模板类的功能 SHALL 被 Link 模板替代。FrameQueue 的 QueueEntry 概念提升到 MediaBuffer 层面（payload + serial + flags）。
+>
+> **Format mapping resides at render boundary**
+> 像素格式映射和采样格式映射 SHALL 在 MakeVideoFrame/MakeAudioFrame 工厂函数中执行，不在管线传输层中执行。
+
+## Requirements
 
 ### Requirement: MediaFrame 提供平面数据访问方法
 `MediaFrame` SHALL 新增 `width()`/`height()`/`format()`/`PlaneData(int)`/`PlaneLinesize(int)` 方法，封装 AVFrame 内部平面布局访问，使调用方无需通过 `RawFrame()` 获取裸指针即可读写像素数据。

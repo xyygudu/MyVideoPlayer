@@ -329,6 +329,12 @@ bool MediaBuffer::IsValid() const {
     return HasFlag(flags_, BufferFlags::kEos);
 }
 
+int64_t MediaBuffer::ByteSize() const {
+    if (IsFrame()) return AsFrame().ByteSize();
+    if (IsPacket() && AsPacket()) return AsPacket()->size;
+    return 0;
+}
+
 AVPacketPtr& MediaBuffer::AsPacket() {
     return std::get<AVPacketPtr>(payload_);
 }
