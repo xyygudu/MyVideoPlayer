@@ -4,6 +4,7 @@
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
@@ -41,7 +42,7 @@ class MediaPlayer::Impl {
     void Close();
     void Play();
     void Pause();
-    void Seek(double position_seconds);
+    void Seek(double position_seconds, SeekMode mode);
     PlaybackState State() const;
     double Duration() const;
     double CurrentPosition() const;
@@ -65,7 +66,8 @@ class MediaPlayer::Impl {
     bool CloseInternal();
     bool OpenLocked(const std::string& filepath);
     void PlayLocked();
-    void SeekLocked(double position_seconds);
+    void SeekLocked(double position_seconds, SeekMode mode);
+    bool KeyframeSeekUnderWayLocked() const;
 
     // --- media_player_pipeline.cc: building and replacing the graph ---
     bool BuildGraph();
@@ -81,7 +83,7 @@ class MediaPlayer::Impl {
     void ResumeStateLocked(PlaybackState previous, bool was_started);
     /// Shows effect changes while paused by decoding the frame on screen again.
     void RefreshLocked();
-    /// The current epoch reached the screen (or ended): run a deferred refresh.
+    /// The current epoch reached the screen (or ended): start what waited for it.
     void SettleEpochLocked(int serial);
 
     // --- media_player_pipeline.cc: event thread ---
@@ -116,6 +118,9 @@ class MediaPlayer::Impl {
     // refresh requested before then is folded into one follow-up.
     int settled_epoch_{-1};
     bool refresh_again_{false};
+    int keyframe_epoch_{-1};  // Epoch of the latest keyframe seek
+    // Newest keyframe seek requested while another one is under way.
+    std::optional<double> waiting_keyframe_seek_;
     bool started_{false};  // graph_ was started (left kReady)
 
     // Device-lost recoveries in the current window, to stop a rebuild loop.

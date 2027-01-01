@@ -123,6 +123,8 @@ void MediaPlayer::Impl::TeardownGraphLocked() {
     eos_epoch_ = -1;
     settled_epoch_ = -1;
     refresh_again_ = false;
+    keyframe_epoch_ = -1;
+    waiting_keyframe_seek_.reset();
     started_ = false;
 }
 
@@ -142,7 +144,7 @@ bool MediaPlayer::Impl::RebuildLocked(bool recover_device) {
     }
     RestoreEffectsLocked(effects);
     if (position > 0.0) {
-        graph_->Seek(position);  // Before Start: the demuxer begins right there.
+        graph_->Seek(position, SeekMode::kExact);  // Before Start: the demuxer begins right there.
     }
     ResumeStateLocked(previous, was_started);
     SPDLOG_INFO("MediaPlayer: pipeline rebuilt at {:.3f}s", position);
@@ -200,13 +202,16 @@ void MediaPlayer::Impl::RefreshLocked() {
         return;
     }
     SPDLOG_DEBUG("MediaPlayer: refreshing the frame at {:.3f}s", pts);
-    graph_->Seek(pts);
+    graph_->Seek(pts, SeekMode::kExact);
     eos_sinks_.clear();
 }
 
 void MediaPlayer::Impl::SettleEpochLocked(int serial) {
     settled_epoch_ = serial;
-    if (refresh_again_) {
+    if (waiting_keyframe_seek_) {
+        // Decodes through the current effect settings, so it covers a refresh.
+        SeekLocked(*waiting_keyframe_seek_, SeekMode::kKeyframe);
+    } else if (refresh_again_) {
         refresh_again_ = false;
         RefreshLocked();
     }
@@ -320,6 +325,7 @@ void MediaPlayer::Impl::HandleErrorLocked(const graph::GraphMessage& msg) {
         return;
     }
     // Freeze output; the graph stays allocated until Close()/Open().
+    waiting_keyframe_seek_.reset();
     graph_->SetPaused(true);
     state_ = PlaybackState::kError;
 }

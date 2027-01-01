@@ -164,7 +164,7 @@ MediaGraph SHALL NOT 持有播放状态，也 SHALL NOT 在节点线程上回调
 
 ### Requirement: MediaGraph broadcasts pause and seek to all clocks
 `SetPaused(bool)` SHALL 在暂停/恢复所有节点后，将同一状态广播给图内全部时钟。
-`Seek(double)` SHALL 依次执行：`Flush()` → 广播 seek 命令 → 将全部时钟重置到目标位置。seek 世代的递增由 `Flush()` 承担，`Seek()` SHALL NOT 自行递增。
+`Seek(double, SeekMode)` SHALL 依次执行：`Flush()` → 广播 seek 命令 → 将全部时钟重置到目标位置。seek 世代的递增由 `Flush()` 承担，`Seek()` SHALL NOT 自行递增。
 
 时钟的暂停与重置 SHALL 只有这一条路径，facade SHALL NOT 直接持有或操作时钟对象。
 
@@ -173,7 +173,7 @@ MediaGraph SHALL NOT 持有播放状态，也 SHALL NOT 在节点线程上回调
 - **THEN** 所有节点进入暂停且所有时钟冻结，`MasterClock()->Get()` 不再随墙钟推进
 
 #### Scenario: Seek repositions every clock
-- **WHEN** 调用 MediaGraph::Seek(30.0)
+- **WHEN** 调用 MediaGraph::Seek(30.0, SeekMode::kExact)
 - **THEN** 世代递增、Link 清空、节点收到 {kSeek, 30.0}、所有时钟重置为 30.0
 
 ### Requirement: MediaGraph owns the seek epoch

@@ -95,7 +95,7 @@ void MediaPlayer::Impl::PlayLocked() {
             return;
         case PlaybackState::kFinished:
             // Replay from the beginning: the seek leaves the player paused.
-            SeekLocked(0.0);
+            SeekLocked(0.0, SeekMode::kExact);
             PlayLocked();
             return;
         default:
@@ -112,22 +112,37 @@ void MediaPlayer::Impl::Pause() {
     state_ = PlaybackState::kPaused;
 }
 
-void MediaPlayer::Impl::Seek(double position_seconds) {
+void MediaPlayer::Impl::Seek(double position_seconds, SeekMode mode) {
     std::lock_guard lock(mutex_);
-    SeekLocked(position_seconds);
+    if (mode == SeekMode::kKeyframe && KeyframeSeekUnderWayLocked()) {
+        // Starting now would discard the picture about to appear: requests
+        // that outpace decoding would never show any (mpv delays them too).
+        waiting_keyframe_seek_ = std::max(0.0, position_seconds);
+        return;
+    }
+    SeekLocked(position_seconds, mode);
 }
 
-void MediaPlayer::Impl::SeekLocked(double position_seconds) {
+bool MediaPlayer::Impl::KeyframeSeekUnderWayLocked() const {
+    // Without video nothing would report that the seek is done.
+    return video_sink_ && keyframe_epoch_ == graph_->SeekEpoch() && settled_epoch_ != keyframe_epoch_;
+}
+
+void MediaPlayer::Impl::SeekLocked(double position_seconds, SeekMode mode) {
     if (!graph_ || state_ == PlaybackState::kIdle || state_ == PlaybackState::kError) return;
 
     position_seconds = std::max(0.0, position_seconds);
-    SPDLOG_INFO("MediaPlayer: seek to {:.3f}s (state={})", position_seconds,
-                static_cast<int>(state_));
+    SPDLOG_INFO("MediaPlayer: seek to {:.3f}s ({}, state={})", position_seconds,
+                mode == SeekMode::kExact ? "exact" : "keyframe", static_cast<int>(state_));
     // Graph coordinates the seek: flush all links, reposition every clock in
     // a new epoch, then broadcast a seek command so each node resets its own
     // state (decoders drop to target, demux repositions). EOS reports of the
     // old epoch become stale.
-    graph_->Seek(position_seconds);
+    graph_->Seek(position_seconds, mode);
+    if (mode == SeekMode::kKeyframe) {
+        keyframe_epoch_ = graph_->SeekEpoch();
+    }
+    waiting_keyframe_seek_.reset();
     eos_sinks_.clear();
     refresh_again_ = false;  // The seek decodes through the current effect settings.
     if (state_ == PlaybackState::kFinished) {
@@ -149,6 +164,9 @@ double MediaPlayer::Impl::Duration() const {
 
 double MediaPlayer::Impl::CurrentPosition() const {
     std::lock_guard lock(mutex_);
+    if (waiting_keyframe_seek_) {
+        return *waiting_keyframe_seek_;
+    }
     IClock* clock = graph_ ? graph_->MasterClock() : nullptr;
     return clock ? clock->Get() : 0.0;
 }
@@ -276,7 +294,7 @@ bool MediaPlayer::Open(const std::string& filepath) {
 void MediaPlayer::Close() { impl_->Close(); }
 void MediaPlayer::Play() { impl_->Play(); }
 void MediaPlayer::Pause() { impl_->Pause(); }
-void MediaPlayer::Seek(double position_seconds) { impl_->Seek(position_seconds); }
+void MediaPlayer::Seek(double position_seconds, SeekMode mode) { impl_->Seek(position_seconds, mode); }
 
 PlaybackState MediaPlayer::State() const { return impl_->State(); }
 double MediaPlayer::Duration() const { return impl_->Duration(); }

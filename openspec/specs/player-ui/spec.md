@@ -61,15 +61,34 @@ VideoWidget::SetVideoPlaying() 控制。
 - **THEN** 调用核心库 `Pause()`，按钮图标变为播放图标
 
 ### Requirement: Progress slider
-控制栏 SHALL 包含进度条（QSlider），显示当前播放进度，可拖拽 Seek。
+控制栏 SHALL 包含进度条（`SeekSlider`），显示当前播放进度，可点击或拖拽 Seek。在任意位置按下 SHALL 让滑块移到该处并开始拖拽。
+
+拖拽期间 SHALL 暂停播放，滑块只跟随鼠标，每个新位置以 `SeekMode::kKeyframe` 跳转；释放时 SHALL 以 `SeekMode::kExact` 跳转，并恢复拖拽前的播放状态。拖拽 SHALL 只由释放鼠标结束，SHALL NOT 依据播放位置推断。
 
 #### Scenario: Slider tracks playback progress
-- **WHEN** 正在播放
+- **WHEN** 正在播放且没有拖拽
 - **THEN** 进度条滑块位置随 `CurrentPosition()` 实时更新
 
 #### Scenario: User drags slider to seek
-- **WHEN** 用户拖拽进度条滑块到新位置并释放
-- **THEN** 调用核心库 `Seek()` 跳转到对应时间
+- **WHEN** 播放中用户按住进度条，用 0.6 秒从 20% 拖到 80% 后释放
+- **THEN** 全程滑块跟随鼠标、画面持续更新；释放后从 80% 处继续播放
+
+#### Scenario: Click while paused
+- **WHEN** 暂停时单击进度条
+- **THEN** 显示该位置的帧，保持暂停
+
+### Requirement: 进度条悬停预览
+鼠标在进度条上悬停（未按下）时 SHALL 在其上方显示该位置的时间与画面（`SeekPreviewPopup`），离开或开始拖拽时 SHALL 隐藏。预览 SHALL NOT 影响播放位置与状态。弹窗 SHALL 是独立的顶层窗口，因为视频由原生窗口绘制，会盖住子控件。
+
+画面由 `HoverPreviewLoader` 在单个后台线程经 `KeyframeReader` 读取：同一时刻只读一张，期间的新请求 SHALL 只保留最新的；读过的画面 SHALL 缓存（数量有上限）；10 秒没有读取时 SHALL 关闭文件以释放解码器占用的显存，下次请求再打开。解码方式跟随打开视频时的 `PlayerOptions::hardware_decode`。
+
+#### Scenario: 快速划过进度条
+- **WHEN** 鼠标移动快于读取速度
+- **THEN** 跳过中间位置，期间显示途中读到的画面，停下后显示鼠标所在位置的画面
+
+#### Scenario: 没有画面的文件
+- **WHEN** 在只有音频的文件的进度条上悬停
+- **THEN** 只显示时间
 
 ### Requirement: Time display
 控制栏 SHALL 显示当前播放时间和总时长，格式为 `HH:MM:SS / HH:MM:SS`。

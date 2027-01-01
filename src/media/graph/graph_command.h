@@ -1,6 +1,8 @@
 #ifndef MVP_GRAPH_GRAPH_COMMAND_H_
 #define MVP_GRAPH_GRAPH_COMMAND_H_
 
+#include "mvp/seek_mode.h"
+
 namespace mvp::graph {
 
 /// High-level control intents dispatched into the graph.
@@ -20,6 +22,7 @@ struct Command {
     double position{0.0};  // kSeek: target position in seconds
     int width{0};          // kResize
     int height{0};         // kResize
+    SeekMode seek_mode{SeekMode::kExact};  // kSeek
 };
 
 }  // namespace mvp::graph

@@ -22,11 +22,28 @@ Pause() 仅在 kPlaying 时生效：SHALL 经 `MediaGraph::SetPaused(true)` 暂�
 - **THEN** `State()` 为 kPaused，`CurrentPosition()` 不再推进，`CaptureFrame()` 返回的帧不变
 
 ### Requirement: Seek flushes graph and repositions
-Seek() SHALL 调用 `MediaGraph::Seek(pos)`（Flush → 全部时钟在新世代重置到目标 → 广播 kSeek），并清除已收集的 EOS 与待补的暂停刷新。kIdle/kError 时 SHALL 忽略；kFinished 时 SHALL 转为 kPaused，暂停在目标位置。
+`Seek(pos, mode)` SHALL 调用 `MediaGraph::Seek(pos, mode)`（Flush → 全部时钟在新世代重置到目标 → 广播 kSeek），并清除已收集的 EOS 与待补的暂停刷新。kIdle/kError 时 SHALL 忽略；kFinished 时 SHALL 转为 kPaused，暂停在目标位置。
+
+`SeekMode::kExact`（默认）SHALL 显示目标位置的帧；`SeekMode::kKeyframe` SHALL 显示目标及之前的最后一个关键帧，只需解码一帧。两种模式下 `CurrentPosition()` 在 seek 后 SHALL 立即等于请求的目标。
 
 #### Scenario: Seek while paused shows the target frame
 - **WHEN** 暂停时调用 Seek(3.0)
 - **THEN** 状态保持 kPaused，屏幕显示 3 秒处的帧
+
+#### Scenario: Keyframe seek shows an earlier picture
+- **WHEN** 关键帧间隔 2 秒的视频暂停时调用 `Seek(13.7, SeekMode::kKeyframe)`
+- **THEN** 屏幕显示 11.7 秒之后、13.7 秒之前的关键帧，`CurrentPosition()` 为 13.7
+
+### Requirement: 连续的关键帧 seek 不互相作废
+存在视频流时，关键帧 seek 出画面（`kFirstFrame`）或到达 EOS 之前，后续的关键帧 seek 请求 SHALL NOT 立即执行，只保留最新的一个，待前一个完成后执行。精确 seek SHALL 立即执行，取代在途的 seek 与等待中的请求。等待期间 `CurrentPosition()` SHALL 返回等待中的目标。
+
+#### Scenario: 请求快于解码时画面仍在更新
+- **WHEN** 连续 1 秒不间断地调用 `Seek(t, SeekMode::kKeyframe)`，t 递增
+- **THEN** 期间持续有新画面呈现，停止后屏幕显示最后一个 t 对应的关键帧
+
+#### Scenario: 松手后立即精确定位
+- **WHEN** 关键帧 seek 在途时调用 `Seek(t, SeekMode::kExact)`
+- **THEN** 立即开始精确 seek，不等在途的关键帧 seek 出画面
 
 ### Requirement: Duration and position queries
 系统 SHALL 提供 Duration()（探测得到的源时长）/ CurrentPosition()（主时钟读数）/ VideoFps() / State() 查询接口，均可在任意线程调用。

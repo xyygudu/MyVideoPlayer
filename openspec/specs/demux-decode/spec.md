@@ -150,11 +150,11 @@ DemuxNode/DecoderNode/VideoSinkNode/AudioSinkNode 的长函数 SHALL 提炼私�
 - **THEN** 每个函数体不超过 50 行，DecodeLoop 中不出现 goto
 
 ### Requirement: 节点响应 OnCommand
-DemuxNode/DecoderNode/AudioSinkNode SHALL 覆写 OnCommand 响应 kSeek：DemuxNode 重定位、DecoderNode 设 drop_until_pts、AudioSinkNode 清 SDL 缓冲。
+DemuxNode/DecoderNode/AudioSinkNode SHALL 覆写 OnCommand 响应 kSeek：DemuxNode 重定位、DecoderNode 在精确 seek 时设 drop_until_pts、AudioSinkNode 清 SDL 缓冲。
 
 #### Scenario: 节点自主响应 seek
 - **WHEN** 各节点收到 OnCommand({kSeek, pos})
-- **THEN** DemuxNode RequestSeek、DecoderNode SetDropUntilPts、AudioSinkNode FlushSdlBuffer
+- **THEN** DemuxNode RequestSeek、DecoderNode SetDropUntilPts（仅 kExact）、AudioSinkNode FlushSdlBuffer
 
 ### Requirement: 硬件解码帧池由解码器按设备细化
 DecoderNode 带硬件打开时 SHALL 设置 `extra_hw_frames`,为下游在途帧(链路深度 + sink 当前帧)预留解码 surface。`get_format` 选中设备硬件格式时 SHALL 自行创建帧池:`avcodec_get_hw_frames_parameters` 生成参数、补齐 FFmpeg 自动路径保证的工作 surface 数、调用 `GpuDevice::RefineDecoderFrames`、`av_hwframe_ctx_init`;任一步失败 SHALL 记录日志并退回 FFmpeg 默认帧池,不影响解码。解码器 SHALL 只依赖 `GpuDevice` 接口,不出现平台类型。

@@ -270,7 +270,7 @@ void MediaGraph::SendCommand(const Command& cmd) {
     }
 }
 
-void MediaGraph::Seek(double position) {
+void MediaGraph::Seek(double position, SeekMode mode) {
     Flush();
     // Clocks enter the new epoch before any node can produce in it, so only
     // stale (older-epoch) updates are ever rejected.
@@ -278,7 +278,9 @@ void MediaGraph::Seek(double position) {
     for (auto& clock : clocks_) {
         clock->Reset(position, epoch);
     }
-    SendCommand({CommandType::kSeek, position});
+    Command seek{CommandType::kSeek, position};
+    seek.seek_mode = mode;
+    SendCommand(seek);
 }
 
 void MediaGraph::SetPaused(bool paused) {

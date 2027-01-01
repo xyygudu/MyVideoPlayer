@@ -86,8 +86,9 @@ class MediaGraph {
 
     /// Seek to a position: flush all links, broadcast a seek command so each
     /// node resets its own internal state, then reposition every clock in
-    /// the new epoch.
-    void Seek(double position);
+    /// the new epoch. The clocks start at `position` in either mode and
+    /// follow the data as soon as a sink gets some.
+    void Seek(double position, SeekMode mode);
 
     /// Pause or resume playback (cascades to all nodes, then all clocks).
     void SetPaused(bool paused);

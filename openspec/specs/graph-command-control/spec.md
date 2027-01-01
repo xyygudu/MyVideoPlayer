@@ -14,6 +14,7 @@ struct Command {
     double position{0.0};  // kSeek
     int width{0};          // kResize
     int height{0};         // kResize
+    SeekMode seek_mode{SeekMode::kExact};  // kSeek
 };
 ```
 
@@ -53,17 +54,21 @@ INode SHALL 提供虚方法 `virtual void OnCommand(const Command& cmd) {}`，�
 
 #### Scenario: DemuxNode 响应 kSeek
 - **WHEN** DemuxNode 收到 OnCommand({kSeek, pos})
-- **THEN** 内部调用 RequestSeek(pos) 重定位
+- **THEN** 内部调用 RequestSeek(pos) 重定位到目标及之前的关键帧，与 seek 模式无关
+
+#### Scenario: DecoderNode 按模式响应 kSeek
+- **WHEN** DecoderNode 收到 OnCommand({kSeek, pos})
+- **THEN** kExact 时丢弃目标之前的帧；kKeyframe 时从关键帧开始输出
 
 #### Scenario: AudioSinkNode 响应 kSeek
 - **WHEN** AudioSinkNode 收到 OnCommand({kSeek, pos})
 - **THEN** 内部清空 SDL 音频缓冲
 
 ### Requirement: MediaGraph 高层控制操作
-MediaGraph SHALL 提供 `Seek(double position)` 和 `SetPaused(bool paused)` 高层操作。`Seek()` SHALL 依次递增 seek 世代、Flush()、SendCommand({kSeek, position})、重置时钟。`SendCommand(const Command&)` SHALL 按拓扑序分发。
+MediaGraph SHALL 提供 `Seek(double position, SeekMode mode)` 和 `SetPaused(bool paused)` 高层操作。`Seek()` SHALL 依次递增 seek 世代、Flush()、SendCommand({kSeek, position})、重置时钟。`SendCommand(const Command&)` SHALL 按拓扑序分发。
 
 #### Scenario: Graph Seek 协调世代、flush 与命令
-- **WHEN** 调用 MediaGraph::Seek(30.0)
+- **WHEN** 调用 MediaGraph::Seek(30.0, SeekMode::kExact)
 - **THEN** 先递增世代，再 Flush 所有 Link，然后向所有节点广播 {kSeek, 30.0}
 
 ### Requirement: MediaPlayer 不持有单个节点
@@ -71,5 +76,5 @@ MediaPlayer::Impl SHALL 删除所有单节点成员指针。控制操作 SHALL �
 
 #### Scenario: MediaPlayer Seek 不触碰节点
 - **WHEN** MediaPlayer::Seek(t) 被调用
-- **THEN** 仅调用 graph_->Seek(t)，不直接调用任何节点方法，也不直接重置时钟（时钟重置由 graph 内部广播完成）
+- **THEN** 仅调用 graph_->Seek(t, mode)，不直接调用任何节点方法，也不直接重置时钟（时钟重置由 graph 内部广播完成）
 

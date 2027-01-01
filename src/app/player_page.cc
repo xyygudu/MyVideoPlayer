@@ -1,24 +1,24 @@
 #include "player_page.h"
 
-#include <cmath>
-
 #include <QFileDialog>
 #include <QHBoxLayout>
-#include <QMouseEvent>
 #include <QSplitter>
-#include <QStyle>
-#include <QStyleOptionSlider>
 #include <QVBoxLayout>
 
 #include <spdlog/spdlog.h>
 
 #include "effect_panel.h"
+#include "hover_preview_loader.h"
 #include "icon_button.h"
 #include "app_theme.h"
+#include "seek_preview_popup.h"
+#include "seek_slider.h"
 #include "video_widget.h"
 
 
 namespace {
+
+constexpr int kSliderSteps = 1000;
 
 const char* kSliderStyle = R"(
 QSlider::groove:horizontal { height: 4px; background: #E5E6EB; border-radius: 2px; }
@@ -90,15 +90,7 @@ QWidget* PlayerPage::BuildControlBar() {
     connect(play_pause_btn_, &QAbstractButton::clicked, this, &PlayerPage::OnPlayPause);
     control_layout->addWidget(play_pause_btn_);
 
-    progress_slider_ = new QSlider(Qt::Horizontal, control_widget);
-    progress_slider_->setRange(0, 1000);
-    progress_slider_->setStyleSheet(kSliderStyle);
-    progress_slider_->installEventFilter(this);
-    connect(progress_slider_, &QSlider::sliderPressed, this,
-            [this] { slider_pressed_ = true; });
-    connect(progress_slider_, &QSlider::sliderReleased, this,
-            [this] { OnSliderMoved(progress_slider_->value()); });
-    connect(progress_slider_, &QSlider::sliderMoved, this, &PlayerPage::OnSliderMoved);
+    progress_slider_ = BuildProgressSlider(control_widget);
     control_layout->addWidget(progress_slider_, 1);
 
     time_label_ = new QLabel("00:00:00.00 / 00:00:00", control_widget);
@@ -106,6 +98,22 @@ QWidget* PlayerPage::BuildControlBar() {
     control_layout->addWidget(time_label_);
 
     return control_widget;
+}
+
+SeekSlider* PlayerPage::BuildProgressSlider(QWidget* parent) {
+    auto* slider = new SeekSlider(parent);
+    slider->setRange(0, kSliderSteps);
+    slider->setStyleSheet(kSliderStyle);
+    connect(slider, &SeekSlider::sliderPressed, this, &PlayerPage::OnDragStarted);
+    connect(slider, &SeekSlider::sliderMoved, this, &PlayerPage::OnDragMoved);
+    connect(slider, &SeekSlider::sliderReleased, this, &PlayerPage::OnDragFinished);
+
+    preview_popup_ = new SeekPreviewPopup(this);
+    preview_loader_ = new HoverPreviewLoader(this);
+    connect(slider, &SeekSlider::Hovered, this, &PlayerPage::OnHovered);
+    connect(slider, &SeekSlider::HoverEnded, preview_popup_, &QWidget::hide);
+    connect(preview_loader_, &HoverPreviewLoader::Loaded, preview_popup_, &SeekPreviewPopup::SetPicture);
+    return slider;
 }
 
 void PlayerPage::OnOpenFile() {
@@ -119,9 +127,11 @@ void PlayerPage::OnOpenFile() {
 void PlayerPage::OpenFile(const QString& filepath) {
     SPDLOG_INFO("UI: open file '{}'", filepath.toStdString());
     player_->Close();
+    preview_loader_->Clear();
     video_widget_->SetVideoPlaying(false);
     if (player_->Open(filepath.toStdString())) {
         player_->Play();
+        preview_loader_->SetVideo(filepath, player_->Options().hardware_decode);
         video_widget_->SetVideoPlaying(true);
         ShowPlayButton(/*playing=*/true);
     }
@@ -140,11 +150,39 @@ void PlayerPage::OnPlayPause() {
     }
 }
 
-void PlayerPage::OnSliderMoved(int value) {
-    double duration = player_->Duration();
-    if (duration <= 0) return;
-    double pos = static_cast<double>(value) / 1000.0 * duration;
-    player_->Seek(pos);
+double PlayerPage::SecondsAt(int slider_value) const {
+    return static_cast<double>(slider_value) / kSliderSteps * player_->Duration();
+}
+
+void PlayerPage::OnDragStarted() {
+    // A drag shows stills: what would play between two seeks is only noise.
+    resume_after_drag_ = player_->IsPlaying();
+    player_->Pause();
+}
+
+void PlayerPage::OnDragMoved(int value) {
+    if (player_->Duration() > 0) {
+        player_->Seek(SecondsAt(value), mvp::SeekMode::kKeyframe);
+    }
+}
+
+void PlayerPage::OnDragFinished() {
+    if (player_->Duration() > 0) {
+        player_->Seek(SecondsAt(progress_slider_->value()), mvp::SeekMode::kExact);
+    }
+    if (resume_after_drag_) {
+        player_->Play();
+    }
+}
+
+void PlayerPage::OnHovered(int value, int x) {
+    if (player_->Duration() <= 0) {
+        return;
+    }
+    const QRect bar(progress_slider_->mapToGlobal(QPoint(0, 0)), progress_slider_->size());
+    const double seconds = SecondsAt(value);
+    preview_popup_->ShowAbove(QPoint(bar.left() + x, bar.top()), bar, seconds);
+    preview_loader_->Request(seconds);
 }
 
 void PlayerPage::OnTimerTick() {
@@ -162,14 +200,8 @@ void PlayerPage::OnTimerTick() {
         return;
     }
 
-    if (slider_pressed_ && !progress_slider_->isSliderDown() && duration > 0) {
-        double slider_seconds = progress_slider_->value() / 1000.0 * duration;
-        if (std::abs(video_pos - slider_seconds) < 1.0) {
-            slider_pressed_ = false;
-        }
-    }
-    if (!slider_pressed_ && duration > 0) {
-        int slider_pos = static_cast<int>(video_pos / duration * 1000.0);
+    if (!progress_slider_->isSliderDown() && duration > 0) {
+        int slider_pos = static_cast<int>(video_pos / duration * kSliderSteps);
         progress_slider_->setValue(slider_pos);
     }
 
@@ -203,40 +235,4 @@ QString PlayerPage::FormatTime(double seconds) const {
         .arg(h, 2, 10, QChar('0'))
         .arg(m, 2, 10, QChar('0'))
         .arg(s, 2, 10, QChar('0'));
-}
-
-bool PlayerPage::eventFilter(QObject* obj, QEvent* event) {
-    if (obj != progress_slider_) {
-        return QWidget::eventFilter(obj, event);
-    }
-
-    auto slider_value_at = [this](const QPoint& pos) {
-        return QStyle::sliderValueFromPosition(progress_slider_->minimum(),
-                                               progress_slider_->maximum(), pos.x(),
-                                               progress_slider_->width());
-    };
-
-    if (event->type() == QEvent::MouseButtonPress) {
-        auto* mouse_event = static_cast<QMouseEvent*>(event);
-        if (mouse_event->button() == Qt::LeftButton) {
-            progress_slider_->setValue(slider_value_at(mouse_event->pos()));
-            slider_pressed_ = true;
-            return true;
-        }
-    } else if (event->type() == QEvent::MouseMove && slider_pressed_) {
-        auto* mouse_event = static_cast<QMouseEvent*>(event);
-        int value = slider_value_at(mouse_event->pos());
-        progress_slider_->setValue(value);
-        OnSliderMoved(value);
-        return true;
-    } else if (event->type() == QEvent::MouseButtonRelease && slider_pressed_) {
-        auto* mouse_event = static_cast<QMouseEvent*>(event);
-        if (mouse_event->button() == Qt::LeftButton) {
-            int value = slider_value_at(mouse_event->pos());
-            progress_slider_->setValue(value);
-            OnSliderMoved(value);
-            return true;
-        }
-    }
-    return QWidget::eventFilter(obj, event);
 }

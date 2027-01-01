@@ -40,6 +40,21 @@ Probe 失败时 SHALL 返回空的 SourceInfo（`video_streams` 和 `audio_strea
 - **WHEN** 文件不存在、只有音频或视频流没有任何帧
 - **THEN** 返回 `width == 0`，不崩溃
 
+### Requirement: 任意位置的关键帧读取
+系统 SHALL 提供 `KeyframeReader::Open(filepath, {max_width, hardware_decode})` 与 `ReadAt(position_seconds)`，用于进度条悬停预览，独立于 Graph 与 MediaPlayer。文件与解码器 SHALL 保持打开；每次读取 SHALL 只解码一个关键帧：定位后跳过非关键帧，送入关键帧后立即排空解码器。
+
+位置与返回的 `pts` SHALL 位于播放器时间轴（从 0 开始，与文件起始时间戳无关）。返回目标及之前的最后一个关键帧；没有索引的容器（MPEG-TS）可能返回下一个关键帧。没有画面时返回 `width == 0`。
+
+硬件解码 SHALL 使用自己的 GPU 设备，不与播放争用设备锁；不支持时 SHALL 回退到 CPU。解码表面池 SHALL 保持 FFmpeg 的默认大小：开放 GOP 的关键帧会为缺失的参考帧占用表面，缩小后会解码失败。`VideoThumbnail` 与它共用内部的 `KeyframeDecoder`。
+
+#### Scenario: 任意顺序读取
+- **WHEN** 对关键帧间隔 2 秒的视频依次读取 7.3、0.0、29.9 秒
+- **THEN** 每次返回不晚于目标、且相差不超过 2 秒的画面
+
+#### Scenario: 起始时间戳不为 0
+- **WHEN** 对时间戳从 10 秒开始的 TS 文件读取 1.0 秒
+- **THEN** 返回画面的 `pts` 在 1.0 秒附近，而不是 11.0 秒
+
 ### Requirement: 探测独立于图统一生命周期
 源探测 SHALL 作为完全独立于 Graph 的前置阶段。MediaPlayer::Open SHALL 先调用 `SourceProbe::Probe()` 获取 `SourceInfo` 并缓存为成员 `info_`，选择默认流索引（第一个视频流、第一个音频流），然后调用 `BuildGraph()` 构建拓扑，最后图统一 Open→Negotiate→Prepare。
 

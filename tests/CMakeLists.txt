@@ -72,7 +72,8 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets Svg Test)
 find_package(spdlog REQUIRED)
 set(MVP_APP_DIR "${CMAKE_SOURCE_DIR}/src/app")
 
-# mvp_add_ui_test(<target> <CTest name> <sources...>), run on the offscreen platform.
+# mvp_add_ui_test(<target> <CTest name> <sources...>), with the plugins of the
+# offscreen platform and, for pages that play video, the native one.
 function(mvp_add_ui_test target name)
   add_executable(${target} ${ARGN} "${MVP_APP_DIR}/shared_ui.cc" "${MVP_APP_DIR}/resources/icons.qrc")
   set_target_properties(${target} PROPERTIES AUTOMOC ON AUTORCC ON)
@@ -88,6 +89,7 @@ function(mvp_add_ui_test target name)
       COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${target}>/platforms"
       COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:Qt6::QOffscreenIntegrationPlugin>
+        $<TARGET_FILE:Qt6::QWindowsIntegrationPlugin>
         "$<TARGET_FILE_DIR:${target}>/platforms/"
       COMMAND_EXPAND_LISTS
     )
@@ -113,6 +115,20 @@ mvp_add_ui_test(mvp_page_layout_ui_tests PageLayoutTest
   "${MVP_APP_DIR}/card.cc"
   "${MVP_APP_DIR}/flow_layout.cc"
   "${MVP_APP_DIR}/form_layout.cc"
+)
+mvp_add_ui_test(mvp_player_page_ui_tests PlayerPageTest
+  ui/player_page_test.cc
+  "${MVP_APP_DIR}/card.cc"
+  "${MVP_APP_DIR}/effect_panel.cc"
+  "${MVP_APP_DIR}/hover_preview_loader.cc"
+  "${MVP_APP_DIR}/icon_button.cc"
+  "${MVP_APP_DIR}/param_slider.cc"
+  "${MVP_APP_DIR}/player_page.cc"
+  "${MVP_APP_DIR}/seek_preview_popup.cc"
+  "${MVP_APP_DIR}/seek_slider.cc"
+  "${MVP_APP_DIR}/setting_row.cc"
+  "${MVP_APP_DIR}/toggle_switch.cc"
+  "${MVP_APP_DIR}/video_widget.cc"
 )
 mvp_add_ui_test(mvp_recent_recordings_ui_tests RecentRecordingsTest
   ui/recent_recordings_test.cc

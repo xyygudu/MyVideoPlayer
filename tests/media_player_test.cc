@@ -115,6 +115,50 @@ TEST_F(MediaPlayerTest, SoftwareDecodeReplaysEveryFrameAfterSeekingPastTheEnd) {
     EXPECT_GE(shown, 40) << "2 s at 25 fps is 50 frames";
 }
 
+// --- Seek modes ---
+
+// The clip has a keyframe every 2 s.
+TEST_F(MediaPlayerTest, KeyframeSeekShowsAnEarlierPictureThanAnExactOne) {
+    constexpr double kTarget = 13.7;
+    OpenAndPlay("long_30s.mp4");
+    player_.Pause();
+
+    player_.Seek(kTarget, SeekMode::kKeyframe);
+    EXPECT_DOUBLE_EQ(player_.CurrentPosition(), kTarget);
+    CapturedFrame shown;
+    ASSERT_TRUE(WaitForRedraw([](const CapturedFrame& f) { return f.pts > 10.0; }, &shown));
+    EXPECT_LT(shown.pts, kTarget - 0.1);
+    EXPECT_GE(shown.pts, kTarget - 2.0);
+
+    player_.Seek(kTarget, SeekMode::kExact);
+    EXPECT_TRUE(WaitForRedraw([&](const CapturedFrame& f) { return std::abs(f.pts - kTarget) < 0.05; }, &shown))
+        << "shows " << shown.pts;
+    EXPECT_EQ(player_.State(), PlaybackState::kPaused);
+}
+
+// Each seek used to discard the picture the one before was about to show, so
+// the screen stood still for as long as the requests kept coming.
+TEST_F(MediaPlayerTest, EndlessKeyframeSeeksKeepShowingPictures) {
+    OpenAndPlay("long_30s.mp4");
+    player_.Pause();
+    test::PumpFor(100ms);
+
+    const int64_t before = player_.GetPipelineInfo().frames_presented;
+    const auto start = std::chrono::steady_clock::now();
+    double target = 0.0;
+    for (auto elapsed = 0ms; elapsed < 1000ms;
+         elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start)) {
+        target = 2.0 + elapsed.count() * 0.025;
+        player_.Seek(target, SeekMode::kKeyframe);
+        EXPECT_DOUBLE_EQ(player_.CurrentPosition(), target);
+    }
+    EXPECT_GE(player_.GetPipelineInfo().frames_presented - before, 10);
+
+    CapturedFrame shown;
+    EXPECT_TRUE(WaitForRedraw([&](const CapturedFrame& f) { return f.pts > target - 2.0 && f.pts <= target; }, &shown))
+        << "the newest request was lost: shows " << shown.pts << ", wanted " << target;
+}
+
 // --- Effects on every processing path ---
 
 struct EffectPath {

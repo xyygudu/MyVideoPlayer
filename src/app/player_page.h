@@ -4,7 +4,6 @@
 #include <memory>
 
 #include <QLabel>
-#include <QSlider>
 #include <QTimer>
 #include <QWidget>
 
@@ -12,7 +11,10 @@
 
 class VideoWidget;
 class EffectPanel;
+class HoverPreviewLoader;
 class IconButton;
+class SeekPreviewPopup;
+class SeekSlider;
 
 /// Player page: video canvas + playback control bar + EffectPanel,
 /// extracted (behavior-wise unchanged) from the old MainWindow. Owns the
@@ -31,18 +33,21 @@ class PlayerPage : public QWidget {
     /// Opens and plays a file, as if picked with the open button.
     void OpenFile(const QString& filepath);
 
-  protected:
-    bool eventFilter(QObject* obj, QEvent* event) override;
-
   private slots:
     void OnOpenFile();
     void OnPlayPause();
-    void OnSliderMoved(int value);
+    void OnDragStarted();
+    void OnDragMoved(int value);
+    void OnDragFinished();
+    void OnHovered(int value, int x);
     void OnTimerTick();
 
   private:
     void SetupUi();
     QWidget* BuildControlBar();
+    SeekSlider* BuildProgressSlider(QWidget* parent);
+    /// Position in the video that a slider value stands for.
+    double SecondsAt(int slider_value) const;
     QString FormatTime(double seconds) const;
     /// Updates controls when the player changed state on its own (EOS, error).
     void OnStateChanged(mvp::PlaybackState state);
@@ -53,12 +58,14 @@ class PlayerPage : public QWidget {
     EffectPanel* effect_panel_{nullptr};
     IconButton* play_pause_btn_{nullptr};
     IconButton* open_btn_{nullptr};
-    QSlider* progress_slider_{nullptr};
+    SeekSlider* progress_slider_{nullptr};
+    SeekPreviewPopup* preview_popup_{nullptr};
+    HoverPreviewLoader* preview_loader_{nullptr};
     QLabel* time_label_{nullptr};
     QTimer* timer_{nullptr};
 
     std::unique_ptr<mvp::MediaPlayer> player_;
-    bool slider_pressed_{false};
+    bool resume_after_drag_{false};
     mvp::PlaybackState last_state_{mvp::PlaybackState::kIdle};
 };
 

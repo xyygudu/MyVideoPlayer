@@ -282,9 +282,9 @@ void DecoderNode::SetDropUntilPts(double pts) {
 }
 
 void DecoderNode::OnCommand(const Command& cmd) {
-    // On seek, drop decoded frames until the target PTS (fast catch-up).
+    // An exact seek drops decoded frames until the target PTS (fast catch-up).
     // The codec flush itself happens on the decode thread via serial change.
-    if (cmd.type == CommandType::kSeek) {
+    if (cmd.type == CommandType::kSeek && cmd.seek_mode == SeekMode::kExact) {
         SetDropUntilPts(cmd.position);
     }
 }

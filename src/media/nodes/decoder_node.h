@@ -50,8 +50,9 @@ class MediaGraph;  // Forward declaration to avoid circular include
 /// Lifecycle notes:
 /// - codec_ctx_ allocated in Prepare(), freed in Stop()
 /// - Worker thread pulls from input Link, sends to output port
-/// - Seek catch-up: frames before the seek target are dropped (software
-///   decode also skips non-reference frames meanwhile)
+/// - Seek catch-up: an exact seek drops the frames before its target
+///   (software decode also skips non-reference frames meanwhile); a
+///   keyframe seek outputs from the keyframe the demuxer landed on
 /// - EOF handling: null packet → drain → push EOS downstream
 class DecoderNode : public INode {
   public:

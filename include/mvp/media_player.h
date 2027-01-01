@@ -10,6 +10,7 @@
 #include "mvp/captured_frame.h"
 #include "mvp/effect_types.h"
 #include "mvp/export.h"
+#include "mvp/seek_mode.h"
 
 namespace mvp {
 
@@ -74,12 +75,18 @@ class MVP_CORE_EXPORT MediaPlayer {
 
     void Play();
     void Pause();
-    void Seek(double position_seconds);
+    /// An exact seek starts at once and replaces any seek under way. Keyframe
+    /// seeks are for dragging and may come as fast as the mouse moves: while
+    /// one is under way only the newest request is kept, and it starts once
+    /// that one is on screen, so the picture keeps changing.
+    void Seek(double position_seconds, SeekMode mode = SeekMode::kExact);
 
     // --- State queries ---
 
     PlaybackState State() const;
     double Duration() const;
+    /// Right after a seek this is its target, even while a keyframe seek shows
+    /// an earlier picture.
     double CurrentPosition() const;
     double VideoFps() const;
     bool IsPlaying() const;
