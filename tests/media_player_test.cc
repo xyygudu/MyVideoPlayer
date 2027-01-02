@@ -139,6 +139,27 @@ TEST_F(MediaPlayerTest, KeyframeSeekShowsAnEarlierPictureThanAnExactOne) {
     EXPECT_EQ(player_.State(), PlaybackState::kPaused);
 }
 
+// Neighbouring frames include some no other frame refers to. Decoders skip
+// those on the way to the target, but the target itself may be one.
+TEST_F(MediaPlayerTest, ExactSeekLandsOnEveryKindOfFrame) {
+    constexpr double kInterval = 0.04;
+    for (const bool hardware : {true, false}) {
+        SCOPED_TRACE(hardware ? "hardware" : "software");
+        PlayerOptions options;
+        options.hardware_decode = hardware;
+        player_.SetOptions(options);
+        OpenAndPlay("long_30s.mp4");
+        PauseAndCapture();
+        for (int frame = 325; frame < 334; ++frame) {
+            const int64_t before = player_.GetPipelineInfo().frames_presented;
+            player_.Seek((frame - 0.5) * kInterval);
+            ASSERT_TRUE(WaitUntil([&] { return player_.GetPipelineInfo().frames_presented > before; }, 5s));
+            EXPECT_NEAR(player_.CaptureFrame().pts, frame * kInterval, 0.001);
+        }
+        player_.Close();
+    }
+}
+
 // Each seek used to discard the picture the one before was about to show, so
 // the screen stood still for as long as the requests kept coming.
 TEST_F(MediaPlayerTest, EndlessKeyframeSeeksKeepShowingPictures) {

@@ -276,8 +276,8 @@ void DecoderNode::Flush() {
 }
 
 void DecoderNode::SetDropUntilPts(double pts) {
-    // codec_ctx_ is decode-thread-owned; the decode thread applies the target
-    // (and skip_frame) itself in MaybeFlushOnSerialChange.
+    // codec_ctx_ is decode-thread-owned; the decode thread latches the target
+    // itself in MaybeFlushOnSerialChange.
     std::lock_guard lock(drop_target_mutex_);
     drop_target_ = {graph_ ? graph_->SeekEpoch() : 0, pts};
 }
@@ -348,7 +348,6 @@ bool DecoderNode::DropForSeek(AVFramePtr& frame, double frame_pts) {
         }
         return true;
     }
-    codec_ctx_->skip_frame = AVDISCARD_DEFAULT;
     seek_target_ = kNoDropTarget;
     last_dropped_.reset();
     SPDLOG_DEBUG("{}: drop cleared at pts={:.3f}", name_, frame_pts);
@@ -402,18 +401,15 @@ void DecoderNode::MaybeFlushOnSerialChange(int serial) {
     last_serial_ = serial;
     seek_target_ = DropTargetFor(serial);
     last_dropped_.reset();
-    // AVDISCARD_NONREF accelerates software catch-up by skipping non-ref
-    // frames. Hardware decode keeps AVDISCARD_DEFAULT: NONREF is not yet
-    // validated with D3D11VA (see docs/improvements/seek-performance.md).
-    // Assigned on every epoch: a catch-up that never reached its target
-    // (seek past the last frame) must not keep discarding frames afterwards.
-    const bool catch_up = seek_target_ != kNoDropTarget && codec_ctx_->hw_device_ctx == nullptr;
-    codec_ctx_->skip_frame = catch_up ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
 }
 
 double DecoderNode::DropTargetFor(int serial) {
     std::lock_guard lock(drop_target_mutex_);
     return drop_target_.epoch == serial ? drop_target_.pts : kNoDropTarget;
+}
+
+bool DecoderNode::IsBeforeSeekTarget(const AVPacket& pkt) const {
+    return pkt.pts != AV_NOPTS_VALUE && pkt.pts * av_q2d(time_base_) < seek_target_;
 }
 
 int DecoderNode::SendPacket(const AVPacket* pkt) {
@@ -448,6 +444,12 @@ void DecoderNode::ProcessPacket(MediaBuffer& buf) {
     AVPacketPtr& pkt = buf.AsPacket();
     // A null/empty packet is a drain request.
     AVPacket* to_send = (pkt.get() && pkt->data) ? pkt.get() : nullptr;
+    if (to_send) {
+        // A frame that is dropped anyway need not be decoded unless others
+        // refer to it. Decided per packet: in decode order, frames before the
+        // target still follow the first one past it.
+        codec_ctx_->skip_frame = IsBeforeSeekTarget(*to_send) ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
+    }
     const int ret = SendPacket(to_send);
     if (to_send && ret < 0) {
         // Corrupt input: skip the packet and keep decoding (ffplay/mpv do too).

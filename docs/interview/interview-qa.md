@@ -258,7 +258,7 @@
 
   **方案一：`skip_frame` 跳过非参考帧（已验证，两行代码）**
 
-  H.264 的 B 帧不被后续帧引用，seek 期间解码它们纯属浪费。设置 `codec_ctx->skip_frame = AVDISCARD_NONREF` 让 FFmpeg 内部跳过 B 帧解码，到达目标后恢复 `AVDISCARD_DEFAULT`。典型 H.264 结构中 B 帧占 50~70%，直接砍掉一半以上的解码量。
+  没有被其他帧引用的帧（非参考帧，多为 B 帧；但 B 帧也可能被引用，不能一概而论）在 seek 追赶期解码纯属浪费。对 PTS 早于目标的包设置 `codec_ctx->skip_frame = AVDISCARD_NONREF`，让 FFmpeg 跳过它们，其余的包用 `AVDISCARD_DEFAULT`。实测的 4K H.264 素材中非参考帧约占一半。
 
   **方案二：Decoder 层帧丢弃（不入队）**
 
@@ -270,7 +270,7 @@
 
 - **关于精确性的保证**：
 
-  `skip_frame` 不影响 seek 精确度——跳过的 B 帧本来就在 target 之前会被丢弃。目标帧所在的 I/P 帧仍然正常解码。Video render loop 中的 `seek_target_` 过滤作为最终兜底，保证只有 `pts >= target` 的帧才被显示。
+  关键是**解码前逐包比较 PTS**：只有早于 target 的包才允许跳过，它们解码出来也会被丢弃，所以不影响精确度。最初的写法是解码出 target 之后的帧才恢复 `AVDISCARD_DEFAULT`，当目标帧自身是非参考帧时会被跳过，画面落在下一帧。Video render loop 中的 `seek_target_` 过滤作为最终兜底，保证只有 `pts >= target` 的帧才被显示。
 
 - **效果/验证**：
 

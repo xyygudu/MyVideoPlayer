@@ -83,15 +83,17 @@ Demuxer SHALL 不再公开 `FormatContext()` 方法。内部需要 `AVFormatCont
 - **THEN** 编译失败（方法为 private 或已移除）
 
 ### Requirement: Decoder supports skip_frame during seek
-DecoderNode SHALL 在 seek 追赶期设置 `codec_ctx_->skip_frame = AVDISCARD_NONREF` 加速软件解码,到达目标 PTS 后恢复 AVDISCARD_DEFAULT。硬件解码(`codec_ctx_->hw_device_ctx` 非空)SHALL NOT 设置 skip_frame:NONREF 与硬件解码器的组合尚未验证;硬解追赶仅靠 PTS 阈值丢帧(帧完整解码后丢弃,surface 正常归还)。
+精确 seek 追赶时,DecoderNode SHALL 在送出每个包之前按它的 PTS 设置 `codec_ctx_->skip_frame`:早于目标时为 AVDISCARD_NONREF(不解码未被其他帧引用的帧),否则为 AVDISCARD_DEFAULT。没有 PTS 的包 SHALL 正常解码。硬件与软件解码 SHALL 使用同一规则。
 
-#### Scenario: 软件解码 seek 追赶跳帧
-- **WHEN** 软件解码且 seek 后尚未到达目标 PTS
-- **THEN** skip_frame 置 AVDISCARD_NONREF,到达目标后恢复 AVDISCARD_DEFAULT
+判断 SHALL 逐包进行,SHALL NOT 在出现第一个不早于目标的包或帧之后才切换:包按解码顺序到达,该包之后仍会有早于目标的包;而等解码出目标之后的帧再恢复,目标帧自身可能已被跳过。
 
-#### Scenario: 硬件解码 seek 不跳帧
-- **WHEN** 硬件解码(带 hw_device_ctx)时 seek
-- **THEN** skip_frame 保持默认值,追赶期只按 PTS 阈值丢弃已解码帧
+#### Scenario: 追赶时跳过非参考帧
+- **WHEN** 硬件或软件解码,精确 seek 后送出一个早于目标且未被引用的包
+- **THEN** 解码器不解码它
+
+#### Scenario: 目标是非参考帧
+- **WHEN** 精确 seek 的目标帧未被其他帧引用
+- **THEN** 该帧正常解码,并作为第一帧输出
 
 ### Requirement: DemuxNode uses constructor injection for file path
 DemuxNode SHALL 通过构造函数接收文件路径 `explicit DemuxNode(std::string file_path)`，移除对 NodeConfig 的依赖。
