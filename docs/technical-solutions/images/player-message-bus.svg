@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470" role="img" aria-label="停图要等节点线程结束，所以不能在节点线程里停图" font-family="'Segoe UI','Microsoft YaHei',sans-serif" text-anchor="middle">
+  <defs>
+    <marker id="grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6B7280"/></marker>
+    <marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2FA66A"/></marker>
+    <marker id="red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#E5484D"/></marker>
+    <style>
+      text { font-size: 13px; fill: #1F2329; }
+      .title { font-size: 16px; font-weight: 700; text-anchor: start; }
+      .head { font-size: 14px; font-weight: 700; }
+      .hint { font-size: 12px; fill: #6B7280; }
+      .l { text-anchor: start; }
+      .r { text-anchor: end; }
+      .okText { fill: #1E7F4F; font-weight: 600; }
+      .badText { fill: #C9353A; font-weight: 600; }
+      .infoText { fill: #2F5BD8; font-weight: 600; }
+      .halo { paint-order: stroke; stroke: #FFFFFF; stroke-width: 5px; stroke-linejoin: round; }
+      .haloPanel { paint-order: stroke; stroke: #F7F8FA; stroke-width: 5px; stroke-linejoin: round; }
+      .panel { fill: #F7F8FA; }
+      .ok { fill: #E3F5EB; stroke: #2FA66A; stroke-width: 1.5; }
+      .bad { fill: #FDE8E8; stroke: #E5484D; stroke-width: 1.5; stroke-dasharray: 5 3; }
+      .info { fill: #EAF0FF; stroke: #4C7DFF; stroke-width: 1.5; }
+      .mute { fill: #ECEEF2; stroke: #A3ABBA; stroke-width: 1.5; }
+      .wait { fill: #FFFFFF; stroke: #A3ABBA; stroke-width: 1.5; stroke-dasharray: 4 4; }
+      .warm { fill: #FFF3DC; stroke: #E0A030; stroke-width: 1.5; }
+      .axis { fill: none; stroke: #A3ABBA; stroke-width: 1.2; }
+      .guide { fill: none; stroke: #A3ABBA; stroke-width: 1.2; stroke-dasharray: 4 4; }
+      .flow { fill: none; stroke: #6B7280; stroke-width: 1.8; marker-end: url(#grey); }
+      .okFlow { fill: none; stroke: #2FA66A; stroke-width: 2.2; marker-end: url(#green); }
+      .badFlow { fill: none; stroke: #E5484D; stroke-width: 2.2; marker-end: url(#red); }
+      .okLine { fill: none; stroke: #2FA66A; stroke-width: 2.5; }
+      .badLine { fill: none; stroke: #E5484D; stroke-width: 2.5; }
+    </style>
+  </defs>
+  <rect width="960" height="470" fill="#FFFFFF"/>
+  <text x="24" y="32" class="title">停图要等节点线程结束，所以不能在节点线程里停图</text>
+
+  <!-- callback -->
+  <rect class="panel" x="16" y="50" width="410" height="402" rx="10"/>
+  <text x="36" y="78" class="head l">直接回调</text>
+  <rect class="wait" x="36" y="110" width="290" height="310" rx="8"/>
+  <text x="46" y="104" class="hint l">全部发生在节点线程</text>
+  <rect class="info" x="56" y="126" width="250" height="46" rx="6"/>
+  <text x="181" y="153.5">播完或出错</text>
+  <path class="flow" d="M181 172L181 194"/>
+  <rect class="info" x="56" y="198" width="250" height="46" rx="6"/>
+  <text x="181" y="218">回调上层</text>
+  <text x="181" y="235" class="hint">顺便改播放状态，没有锁</text>
+  <path class="flow" d="M181 244L181 266"/>
+  <rect class="info" x="56" y="270" width="250" height="46" rx="6"/>
+  <text x="181" y="297.5">上层决定停图</text>
+  <path class="flow" d="M181 316L181 338"/>
+  <rect class="bad" x="56" y="342" width="250" height="46" rx="6"/>
+  <text x="181" y="362">等节点线程结束</text>
+  <text x="181" y="379" class="hint">等的就是自己</text>
+  <path class="badFlow" d="M306 365H362V149H310"/>
+  <text x="374" y="250" class="badText">永</text>
+  <text x="374" y="268" class="badText">远</text>
+  <text x="374" y="286" class="badText">等</text>
+  <text x="374" y="304" class="badText">不</text>
+  <text x="374" y="322" class="badText">到</text>
+
+  <!-- bus -->
+  <rect class="panel" x="442" y="50" width="502" height="402" rx="10"/>
+  <text x="462" y="78" class="head l">消息总线</text>
+  <rect class="wait" x="458" y="110" width="176" height="310" rx="8"/>
+  <text x="468" y="104" class="hint l">节点线程</text>
+  <rect class="info" x="470" y="126" width="152" height="46" rx="6"/>
+  <text x="546" y="153.5">播完或出错</text>
+  <path class="flow" d="M546 172L546 194"/>
+  <rect class="ok" x="470" y="198" width="152" height="46" rx="6"/>
+  <text x="546" y="218">投递消息</text>
+  <text x="546" y="235" class="hint">放进队列就返回</text>
+  <path class="flow" d="M546 244L546 266"/>
+  <rect class="info" x="470" y="270" width="152" height="46" rx="6"/>
+  <text x="546" y="297.5">继续或退出</text>
+  <rect class="wait" x="752" y="110" width="176" height="310" rx="8"/>
+  <text x="762" y="104" class="hint l">事件线程（唯一）</text>
+  <rect class="ok" x="764" y="126" width="152" height="46" rx="6"/>
+  <text x="840" y="146">取出消息</text>
+  <text x="840" y="163" class="hint">过期的“播完”丢弃</text>
+  <path class="flow" d="M840 172L840 194"/>
+  <rect class="info" x="764" y="198" width="152" height="46" rx="6"/>
+  <text x="840" y="225.5">更新播放状态</text>
+  <path class="flow" d="M840 244L840 266"/>
+  <rect class="info" x="764" y="270" width="152" height="46" rx="6"/>
+  <text x="840" y="297.5">需要时停图</text>
+  <path class="flow" d="M840 316L840 338"/>
+  <rect class="ok" x="764" y="342" width="152" height="46" rx="6"/>
+  <text x="840" y="362">等节点线程结束</text>
+  <text x="840" y="379" class="hint">等的是别人</text>
+  <rect class="mute" x="654" y="190" width="78" height="62" rx="6"/>
+  <text x="693" y="218">总线</text>
+  <text x="693" y="235" class="hint">队列</text>
+  <path class="okFlow" d="M622 221L650 221"/>
+  <path class="okFlow" d="M693 190V149H760"/>
+  <path class="okFlow" d="M764 365H546V320"/>
+  <text x="693" y="356" class="okText">能正常退出</text>
+</svg>

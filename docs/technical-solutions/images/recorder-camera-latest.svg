@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 330" width="960" height="330" role="img" aria-label="摄像头叠加：屏幕帧定节奏，摄像头只取最新一帧" font-family="'Segoe UI','Microsoft YaHei',sans-serif" text-anchor="middle">
+  <defs>
+    <marker id="grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6B7280"/></marker>
+    <marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2FA66A"/></marker>
+    <marker id="red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#E5484D"/></marker>
+    <style>
+      text { font-size: 13px; fill: #1F2329; }
+      .title { font-size: 16px; font-weight: 700; text-anchor: start; }
+      .head { font-size: 14px; font-weight: 700; }
+      .hint { font-size: 12px; fill: #6B7280; }
+      .l { text-anchor: start; }
+      .r { text-anchor: end; }
+      .okText { fill: #1E7F4F; font-weight: 600; }
+      .badText { fill: #C9353A; font-weight: 600; }
+      .infoText { fill: #2F5BD8; font-weight: 600; }
+      .halo { paint-order: stroke; stroke: #FFFFFF; stroke-width: 5px; stroke-linejoin: round; }
+      .haloPanel { paint-order: stroke; stroke: #F7F8FA; stroke-width: 5px; stroke-linejoin: round; }
+      .panel { fill: #F7F8FA; }
+      .ok { fill: #E3F5EB; stroke: #2FA66A; stroke-width: 1.5; }
+      .bad { fill: #FDE8E8; stroke: #E5484D; stroke-width: 1.5; stroke-dasharray: 5 3; }
+      .info { fill: #EAF0FF; stroke: #4C7DFF; stroke-width: 1.5; }
+      .mute { fill: #ECEEF2; stroke: #A3ABBA; stroke-width: 1.5; }
+      .wait { fill: #FFFFFF; stroke: #A3ABBA; stroke-width: 1.5; stroke-dasharray: 4 4; }
+      .warm { fill: #FFF3DC; stroke: #E0A030; stroke-width: 1.5; }
+      .axis { fill: none; stroke: #A3ABBA; stroke-width: 1.2; }
+      .guide { fill: none; stroke: #A3ABBA; stroke-width: 1.2; stroke-dasharray: 4 4; }
+      .flow { fill: none; stroke: #6B7280; stroke-width: 1.8; marker-end: url(#grey); }
+      .okFlow { fill: none; stroke: #2FA66A; stroke-width: 2.2; marker-end: url(#green); }
+      .badFlow { fill: none; stroke: #E5484D; stroke-width: 2.2; marker-end: url(#red); }
+      .okLine { fill: none; stroke: #2FA66A; stroke-width: 2.5; }
+      .badLine { fill: none; stroke: #E5484D; stroke-width: 2.5; }
+    </style>
+  </defs>
+  <rect width="960" height="330" fill="#FFFFFF"/>
+  <text x="24" y="32" class="title">摄像头叠加：屏幕帧定节奏，摄像头只取最新一帧</text>
+  <text x="116" y="91" class="r">屏幕帧</text>
+  <text x="116" y="161" class="r">摄像头队列</text>
+  <text x="116" y="251" class="r">合成结果</text>
+  <rect class="panel" x="128" y="56" width="194" height="252" rx="8"/>
+  <rect class="info" x="170" y="70" width="110" height="34" rx="3"/>
+  <text x="225" y="91.5">帧 1</text>
+  <path class="flow" d="M225 106L225 134"/>
+  <rect class="ok" x="198" y="140" width="54" height="34" rx="3"/>
+  <text x="225" y="161.5">C1</text>
+  <path class="flow" d="M225 178L225 226"/>
+  <rect class="ok" x="160" y="230" width="130" height="34" rx="3"/>
+  <text x="225" y="251.5">帧 1 + C1</text>
+  <text x="225" y="290" class="hint">取到新画面</text>
+  <rect class="panel" x="333" y="56" width="194" height="252" rx="8"/>
+  <rect class="info" x="375" y="70" width="110" height="34" rx="3"/>
+  <text x="430" y="91.5">帧 2</text>
+  <path class="flow" d="M430 106L430 134"/>
+  <rect class="wait" x="375" y="140" width="110" height="34" rx="3"/>
+  <text x="430" y="161.5" class="hint">空</text>
+  <path class="flow" d="M430 178L430 226"/>
+  <rect class="ok" x="365" y="230" width="130" height="34" rx="3"/>
+  <text x="430" y="251.5">帧 2 + C1</text>
+  <text x="430" y="290" class="hint">没有新的，沿用上一张</text>
+  <rect class="panel" x="538" y="56" width="194" height="252" rx="8"/>
+  <rect class="info" x="580" y="70" width="110" height="34" rx="3"/>
+  <text x="635" y="91.5">帧 3</text>
+  <path class="flow" d="M635 106L635 134"/>
+  <rect class="bad" x="579" y="140" width="54" height="34" rx="3"/>
+  <text x="606" y="161.5">C2</text>
+  <rect class="ok" x="637" y="140" width="54" height="34" rx="3"/>
+  <text x="664" y="161.5">C3</text>
+  <path class="flow" d="M635 178L635 226"/>
+  <rect class="ok" x="570" y="230" width="130" height="34" rx="3"/>
+  <text x="635" y="251.5">帧 3 + C3</text>
+  <text x="635" y="290" class="hint">丢弃 C2，只用最新的 C3</text>
+  <rect class="panel" x="743" y="56" width="194" height="252" rx="8"/>
+  <rect class="info" x="785" y="70" width="110" height="34" rx="3"/>
+  <text x="840" y="91.5">帧 n</text>
+  <path class="flow" d="M840 106L840 134"/>
+  <rect class="wait" x="785" y="140" width="110" height="34" rx="3"/>
+  <text x="840" y="161.5" class="hint">空</text>
+  <path class="flow" d="M840 178L840 226"/>
+  <rect class="mute" x="775" y="230" width="130" height="34" rx="3"/>
+  <text x="840" y="251.5">只有帧 n</text>
+  <text x="840" y="290" class="hint">超过 1 秒没有新画面：隐藏</text>
+</svg>

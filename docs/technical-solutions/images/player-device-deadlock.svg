@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" role="img" aria-label="硬解 seek 后冻结：两个线程同时进入不支持多线程的设备" font-family="'Segoe UI','Microsoft YaHei',sans-serif" text-anchor="middle">
+  <defs>
+    <marker id="grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6B7280"/></marker>
+    <marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2FA66A"/></marker>
+    <marker id="red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#E5484D"/></marker>
+    <style>
+      text { font-size: 13px; fill: #1F2329; }
+      .title { font-size: 16px; font-weight: 700; text-anchor: start; }
+      .head { font-size: 14px; font-weight: 700; }
+      .hint { font-size: 12px; fill: #6B7280; }
+      .l { text-anchor: start; }
+      .r { text-anchor: end; }
+      .okText { fill: #1E7F4F; font-weight: 600; }
+      .badText { fill: #C9353A; font-weight: 600; }
+      .infoText { fill: #2F5BD8; font-weight: 600; }
+      .halo { paint-order: stroke; stroke: #FFFFFF; stroke-width: 5px; stroke-linejoin: round; }
+      .haloPanel { paint-order: stroke; stroke: #F7F8FA; stroke-width: 5px; stroke-linejoin: round; }
+      .panel { fill: #F7F8FA; }
+      .ok { fill: #E3F5EB; stroke: #2FA66A; stroke-width: 1.5; }
+      .bad { fill: #FDE8E8; stroke: #E5484D; stroke-width: 1.5; stroke-dasharray: 5 3; }
+      .info { fill: #EAF0FF; stroke: #4C7DFF; stroke-width: 1.5; }
+      .mute { fill: #ECEEF2; stroke: #A3ABBA; stroke-width: 1.5; }
+      .wait { fill: #FFFFFF; stroke: #A3ABBA; stroke-width: 1.5; stroke-dasharray: 4 4; }
+      .warm { fill: #FFF3DC; stroke: #E0A030; stroke-width: 1.5; }
+      .axis { fill: none; stroke: #A3ABBA; stroke-width: 1.2; }
+      .guide { fill: none; stroke: #A3ABBA; stroke-width: 1.2; stroke-dasharray: 4 4; }
+      .flow { fill: none; stroke: #6B7280; stroke-width: 1.8; marker-end: url(#grey); }
+      .okFlow { fill: none; stroke: #2FA66A; stroke-width: 2.2; marker-end: url(#green); }
+      .badFlow { fill: none; stroke: #E5484D; stroke-width: 2.2; marker-end: url(#red); }
+      .okLine { fill: none; stroke: #2FA66A; stroke-width: 2.5; }
+      .badLine { fill: none; stroke: #E5484D; stroke-width: 2.5; }
+    </style>
+  </defs>
+  <rect width="960" height="540" fill="#FFFFFF"/>
+  <text x="24" y="32" class="title">硬解 seek 后冻结：两个线程同时进入不支持多线程的设备</text>
+  <rect class="panel" x="16" y="50" width="928" height="230" rx="10"/>
+  <text x="36" y="78" class="head l">修复前</text>
+  <rect class="wait" x="122" y="90" width="572" height="66" rx="8"/>
+  <text x="690" y="83" class="hint r">应用层的锁能管到的范围</text>
+  <text x="112" y="127" class="r">解码线程</text>
+  <rect class="info" x="128" y="100" width="168" height="46" rx="6"/>
+  <text x="212" y="127.5">seek 后清空解码器</text>
+  <path class="flow" d="M296 123L320 123"/>
+  <rect class="info" x="324" y="100" width="168" height="46" rx="6"/>
+  <text x="408" y="120">重建硬件解码器</text>
+  <text x="408" y="137" class="hint">新建 20 张画面的纹理</text>
+  <path class="flow" d="M492 123L516 123"/>
+  <rect class="info" x="520" y="100" width="168" height="46" rx="6"/>
+  <text x="604" y="127.5">调用 D3D11</text>
+  <text x="112" y="223" class="r">渲染线程</text>
+  <rect class="info" x="128" y="196" width="168" height="46" rx="6"/>
+  <text x="212" y="223.5">换上新的一帧</text>
+  <path class="flow" d="M296 219L320 219"/>
+  <rect class="warm" x="324" y="196" width="168" height="46" rx="6"/>
+  <text x="408" y="216">旧帧引用归零</text>
+  <text x="408" y="233" class="hint">随时、在任何线程发生</text>
+  <path class="flow" d="M492 219L516 219"/>
+  <rect class="bad" x="520" y="196" width="168" height="46" rx="6"/>
+  <text x="604" y="216">销毁旧纹理</text>
+  <text x="604" y="233" class="hint">不经过应用层的锁</text>
+  <rect class="bad" x="744" y="96" width="184" height="150" rx="8"/>
+  <text x="836" y="132" class="head">显卡驱动</text>
+  <text x="836" y="152" class="hint">设备按单线程方式创建</text>
+  <path class="badFlow" d="M690 123H740"/>
+  <path class="badFlow" d="M690 219H740"/>
+  <text x="836" y="192" class="badText">互相等待</text>
+  <text x="836" y="212" class="badText">两个线程都不返回</text>
+  <text x="36" y="266" class="badText l">结果：画面停在旧帧，声音约 1 秒后消失，关闭播放器时卡死。</text>
+  <rect class="panel" x="16" y="296" width="928" height="226" rx="10"/>
+  <text x="36" y="324" class="head l">修复后</text>
+  <text x="112" y="375" class="r">解码线程</text>
+  <text x="112" y="445" class="r">渲染线程</text>
+  <rect class="info" x="128" y="348" width="200" height="46" rx="6"/>
+  <text x="228" y="375.5">重建硬件解码器</text>
+  <rect class="info" x="128" y="418" width="200" height="46" rx="6"/>
+  <text x="228" y="445.5">销毁旧纹理</text>
+  <rect class="ok" x="420" y="348" width="200" height="116" rx="6"/>
+  <text x="520" y="403" class="okText">设备自带的多线程保护</text>
+  <text x="520" y="420" class="hint">每次调用都要先经过它</text>
+  <path class="okFlow" d="M328 371L416 371"/>
+  <path class="okFlow" d="M328 441L416 441"/>
+  <rect class="ok" x="716" y="348" width="212" height="116" rx="8"/>
+  <text x="822" y="374" class="head">显卡驱动</text>
+  <rect class="info" x="732" y="386" width="86" height="30" rx="3"/>
+  <text x="775" y="405.5">① 重建</text>
+  <rect class="info" x="826" y="386" width="86" height="30" rx="3"/>
+  <text x="869" y="405.5">② 销毁</text>
+  <text x="822" y="444" class="okText">逐个执行</text>
+  <path class="okFlow" d="M620 406L712 406"/>
+  <text x="36" y="500" class="okText l">保护在设备里，不在调用方：无论哪个线程、什么时候释放纹理，都绕不过去。</text>
+</svg>

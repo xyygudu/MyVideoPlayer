@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" width="960" height="500" role="img" aria-label="漂移：不补偿就定期断音，补偿后误差归零" font-family="'Segoe UI','Microsoft YaHei',sans-serif" text-anchor="middle">
+  <defs>
+    <marker id="grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6B7280"/></marker>
+    <marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2FA66A"/></marker>
+    <marker id="red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#E5484D"/></marker>
+    <style>
+      text { font-size: 13px; fill: #1F2329; }
+      .title { font-size: 16px; font-weight: 700; text-anchor: start; }
+      .head { font-size: 14px; font-weight: 700; }
+      .hint { font-size: 12px; fill: #6B7280; }
+      .l { text-anchor: start; }
+      .r { text-anchor: end; }
+      .okText { fill: #1E7F4F; font-weight: 600; }
+      .badText { fill: #C9353A; font-weight: 600; }
+      .infoText { fill: #2F5BD8; font-weight: 600; }
+      .halo { paint-order: stroke; stroke: #FFFFFF; stroke-width: 5px; stroke-linejoin: round; }
+      .haloPanel { paint-order: stroke; stroke: #F7F8FA; stroke-width: 5px; stroke-linejoin: round; }
+      .panel { fill: #F7F8FA; }
+      .ok { fill: #E3F5EB; stroke: #2FA66A; stroke-width: 1.5; }
+      .bad { fill: #FDE8E8; stroke: #E5484D; stroke-width: 1.5; stroke-dasharray: 5 3; }
+      .info { fill: #EAF0FF; stroke: #4C7DFF; stroke-width: 1.5; }
+      .mute { fill: #ECEEF2; stroke: #A3ABBA; stroke-width: 1.5; }
+      .wait { fill: #FFFFFF; stroke: #A3ABBA; stroke-width: 1.5; stroke-dasharray: 4 4; }
+      .warm { fill: #FFF3DC; stroke: #E0A030; stroke-width: 1.5; }
+      .axis { fill: none; stroke: #A3ABBA; stroke-width: 1.2; }
+      .guide { fill: none; stroke: #A3ABBA; stroke-width: 1.2; stroke-dasharray: 4 4; }
+      .flow { fill: none; stroke: #6B7280; stroke-width: 1.8; marker-end: url(#grey); }
+      .okFlow { fill: none; stroke: #2FA66A; stroke-width: 2.2; marker-end: url(#green); }
+      .badFlow { fill: none; stroke: #E5484D; stroke-width: 2.2; marker-end: url(#red); }
+      .okLine { fill: none; stroke: #2FA66A; stroke-width: 2.5; }
+      .badLine { fill: none; stroke: #E5484D; stroke-width: 2.5; }
+    </style>
+  </defs>
+  <rect width="960" height="500" fill="#FFFFFF"/>
+  <text x="24" y="32" class="title">漂移：不补偿就定期断音，补偿后误差归零</text>
+  <text x="24" y="54" class="hint l">设备比系统时钟慢 300 ppm（每秒少 14 个样本）时，声音位置落后于时间戳的程度。按源码参数仿真。</text>
+  <path class="axis" d="M90 330L909 330"/>
+  <path class="axis" d="M90 330L90 88.5"/>
+  <path class="axis" d="M90 330L90 335"/>
+  <text x="90" y="350" class="hint">0</text>
+  <path class="axis" d="M207 330L207 335"/>
+  <text x="207" y="350" class="hint">30 秒</text>
+  <path class="axis" d="M324 330L324 335"/>
+  <text x="324" y="350" class="hint">60 秒</text>
+  <path class="axis" d="M441 330L441 335"/>
+  <text x="441" y="350" class="hint">90 秒</text>
+  <path class="axis" d="M558 330L558 335"/>
+  <text x="558" y="350" class="hint">120 秒</text>
+  <path class="axis" d="M675 330L675 335"/>
+  <text x="675" y="350" class="hint">150 秒</text>
+  <path class="axis" d="M792 330L792 335"/>
+  <text x="792" y="350" class="hint">180 秒</text>
+  <path class="axis" d="M909 330L909 335"/>
+  <text x="909" y="350" class="hint">210 秒</text>
+  <text x="80" y="334" class="hint r">0 ms</text>
+  <text x="80" y="281.5" class="hint r">5 ms</text>
+  <text x="80" y="229" class="hint r">10 ms</text>
+  <text x="80" y="176.5" class="hint r">15 ms</text>
+  <text x="80" y="124" class="hint r">20 ms</text>
+  <path class="guide" d="M90 120L909 120"/>
+  <text x="909" y="112" class="hint r">拼接容差 20 ms</text>
+  <path class="badLine" d="M90.0 330.0L97.8 323.7L105.6 317.4L113.4 311.1L121.2 304.8L129.0 298.5L136.8 292.2L144.6 285.9L152.4 279.6L160.2 273.3L168.0 267.0L175.8 260.7L183.6 254.4L191.4 248.1L199.2 241.8L207.0 235.5L214.8 229.2L222.6 222.9L230.4 216.6L238.2 210.3L246.0 204.0L253.8 197.7L261.6 191.4L269.4 185.1L277.2 178.8L285.0 172.5L292.8 166.2L300.6 159.9L308.4 153.6L316.2 147.3L324.0 141.0L331.8 134.7L339.6 128.4L347.4 122.1L350.0 120.0L350.0 330.0L355.2 325.8L363.0 319.5L370.8 313.2L378.6 306.9L386.4 300.6L394.2 294.3L402.0 288.0L409.8 281.7L417.6 275.4L425.4 269.1L433.2 262.8L441.0 256.5L448.8 250.2L456.6 243.9L464.4 237.6L472.2 231.3L480.0 225.0L487.8 218.7L495.6 212.4L503.4 206.1L511.2 199.8L519.0 193.5L526.8 187.2L534.6 180.9L542.4 174.6L550.2 168.3L558.0 162.0L565.8 155.7L573.6 149.4L581.4 143.1L589.2 136.8L597.0 130.5L604.8 124.2L610.0 120.0L610.0 330.0L612.6 327.9L620.4 321.6L628.2 315.3L636.0 309.0L643.8 302.7L651.6 296.4L659.4 290.1L667.2 283.8L675.0 277.5L682.8 271.2L690.6 264.9L698.4 258.6L706.2 252.3L714.0 246.0L721.8 239.7L729.6 233.4L737.4 227.1L745.2 220.8L753.0 214.5L760.8 208.2L768.6 201.9L776.4 195.6L784.2 189.3L792.0 183.0L799.8 176.7L807.6 170.4L815.4 164.1L823.2 157.8L831.0 151.5L838.8 145.2L846.6 138.9L854.4 132.6L862.2 126.3L870.0 120.0L870.0 120.0L870.0 330.0L877.8 323.7L885.6 317.4L893.4 311.1L901.2 304.8L909.0 298.5"/>
+  <path class="okLine" d="M90.0 330.0L97.8 323.9L105.6 318.8L113.4 314.9L121.2 311.9L129.0 309.7L136.8 308.1L144.6 307.0L152.4 306.4L160.2 306.2L168.0 306.2L175.8 306.5L183.6 306.9L191.4 307.5L199.2 308.2L207.0 309.0L214.8 309.8L222.6 310.7L230.4 311.6L238.2 312.5L246.0 313.4L253.8 314.3L261.6 315.2L269.4 316.0L277.2 316.8L285.0 317.6L292.8 318.4L300.6 319.1L308.4 319.8L316.2 320.4L324.0 321.1L331.8 321.7L339.6 322.2L347.4 322.7L355.2 323.2L363.0 323.7L370.8 324.1L378.6 324.5L386.4 324.9L394.2 325.3L402.0 325.6L409.8 325.9L417.6 326.2L425.4 326.5L433.2 326.7L441.0 327.0L448.8 327.2L456.6 327.4L464.4 327.6L472.2 327.8L480.0 327.9L487.8 328.1L495.6 328.2L503.4 328.3L511.2 328.5L519.0 328.6L526.8 328.7L534.6 328.8L542.4 328.9L550.2 329.0L558.0 329.0L565.8 329.1L573.6 329.2L581.4 329.2L589.2 329.3L597.0 329.3L604.8 329.4L612.6 329.4L620.4 329.5L628.2 329.5L636.0 329.6L643.8 329.6L651.6 329.6L659.4 329.7L667.2 329.7L675.0 329.7L682.8 329.7L690.6 329.7L698.4 329.8L706.2 329.8L714.0 329.8L721.8 329.8L729.6 329.8L737.4 329.8L745.2 329.9L753.0 329.9L760.8 329.9L768.6 329.9L776.4 329.9L784.2 329.9L792.0 329.9L799.8 329.9L807.6 329.9L815.4 329.9L823.2 329.9L831.0 329.9L838.8 329.9L846.6 329.9L854.4 330.0L862.2 330.0L870.0 330.0L877.8 330.0L885.6 330.0L893.4 330.0L901.2 330.0L909.0 330.0"/>
+  <text x="360.1" y="141" class="badText l">每 67 秒攒满 20 ms，</text>
+  <text x="360.1" y="159.9" class="badText l">插入一段静音：断音</text>
+  <text x="175.8" y="296.4" class="okText l">最多落后 2.3 ms，随后归零</text>
+
+  <!-- the loop -->
+  <text x="24" y="388" class="head l">补偿环路</text>
+  <rect class="info" x="24" y="400" width="190" height="46" rx="6"/>
+  <text x="119" y="420">误差</text>
+  <text x="119" y="437" class="hint">时间戳位置 − 实际位置</text>
+  <rect class="info" x="254" y="400" width="170" height="46" rx="6"/>
+  <text x="339" y="420">平均 1 秒</text>
+  <text x="339" y="437" class="hint">抖动正负相消</text>
+  <rect class="info" x="464" y="400" width="220" height="46" rx="6"/>
+  <text x="574" y="420">比例 + 积分</text>
+  <text x="574" y="437" class="hint">消除误差 + 记住设备偏差</text>
+  <rect class="ok" x="724" y="400" width="212" height="46" rx="6"/>
+  <text x="830" y="420">微调重采样率</text>
+  <text x="830" y="437" class="hint">最多 ±0.1%，听不出来</text>
+  <path class="flow" d="M214 423L250 423"/>
+  <path class="flow" d="M424 423L460 423"/>
+  <path class="flow" d="M684 423L720 423"/>
+  <path class="okFlow" d="M830 446V472H119V450"/>
+  <text x="475" y="488" class="hint">声音略微拉长或缩短，实际位置向时间戳靠拢</text>
+</svg>

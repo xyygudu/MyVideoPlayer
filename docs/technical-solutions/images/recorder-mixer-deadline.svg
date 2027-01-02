@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-label="混音器何时输出一块：到齐就走，最多等 150 ms" font-family="'Segoe UI','Microsoft YaHei',sans-serif" text-anchor="middle">
+  <defs>
+    <marker id="grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6B7280"/></marker>
+    <marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2FA66A"/></marker>
+    <marker id="red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#E5484D"/></marker>
+    <style>
+      text { font-size: 13px; fill: #1F2329; }
+      .title { font-size: 16px; font-weight: 700; text-anchor: start; }
+      .head { font-size: 14px; font-weight: 700; }
+      .hint { font-size: 12px; fill: #6B7280; }
+      .l { text-anchor: start; }
+      .r { text-anchor: end; }
+      .okText { fill: #1E7F4F; font-weight: 600; }
+      .badText { fill: #C9353A; font-weight: 600; }
+      .infoText { fill: #2F5BD8; font-weight: 600; }
+      .halo { paint-order: stroke; stroke: #FFFFFF; stroke-width: 5px; stroke-linejoin: round; }
+      .haloPanel { paint-order: stroke; stroke: #F7F8FA; stroke-width: 5px; stroke-linejoin: round; }
+      .panel { fill: #F7F8FA; }
+      .ok { fill: #E3F5EB; stroke: #2FA66A; stroke-width: 1.5; }
+      .bad { fill: #FDE8E8; stroke: #E5484D; stroke-width: 1.5; stroke-dasharray: 5 3; }
+      .info { fill: #EAF0FF; stroke: #4C7DFF; stroke-width: 1.5; }
+      .mute { fill: #ECEEF2; stroke: #A3ABBA; stroke-width: 1.5; }
+      .wait { fill: #FFFFFF; stroke: #A3ABBA; stroke-width: 1.5; stroke-dasharray: 4 4; }
+      .warm { fill: #FFF3DC; stroke: #E0A030; stroke-width: 1.5; }
+      .axis { fill: none; stroke: #A3ABBA; stroke-width: 1.2; }
+      .guide { fill: none; stroke: #A3ABBA; stroke-width: 1.2; stroke-dasharray: 4 4; }
+      .flow { fill: none; stroke: #6B7280; stroke-width: 1.8; marker-end: url(#grey); }
+      .okFlow { fill: none; stroke: #2FA66A; stroke-width: 2.2; marker-end: url(#green); }
+      .badFlow { fill: none; stroke: #E5484D; stroke-width: 2.2; marker-end: url(#red); }
+      .okLine { fill: none; stroke: #2FA66A; stroke-width: 2.5; }
+      .badLine { fill: none; stroke: #E5484D; stroke-width: 2.5; }
+    </style>
+  </defs>
+  <rect width="960" height="400" fill="#FFFFFF"/>
+  <text x="24" y="32" class="title">混音器何时输出一块：到齐就走，最多等 150 ms</text>
+  <text x="24" y="54" class="hint l">每格一块，约 21 ms（1024 个样本）。系统从第 192 ms 起没有声音，设备不再送数据。</text>
+  <path class="guide" d="M607.5 78L607.5 290"/>
+  <text x="607.5" y="72" class="badText">截止线</text>
+  <path class="guide" d="M900 78L900 290"/>
+  <text x="900" y="72" class="infoText">现在</text>
+  <text x="106" y="112" class="r">麦克风</text>
+  <text x="106" y="172" class="r">系统声音</text>
+  <text x="106" y="262" class="r">混音输出</text>
+  <rect class="info" x="120" y="90" width="760.5" height="34" rx="2"/>
+  <text x="500.2" y="111.5">一直有数据</text>
+  <rect class="info" x="120" y="150" width="374.4" height="34" rx="2"/>
+  <text x="307.2" y="171.5">有数据</text>
+  <rect class="wait" x="494.4" y="150" width="386.1" height="34" rx="2"/>
+  <text x="744" y="171.5" class="hint">没有任何数据，也不送静音包</text>
+  <rect class="ok" x="120" y="240" width="41.6" height="34" rx="2"/>
+  <text x="140.8" y="261.5">1</text>
+  <rect class="ok" x="161.6" y="240" width="41.6" height="34" rx="2"/>
+  <text x="182.4" y="261.5">2</text>
+  <rect class="ok" x="203.2" y="240" width="41.6" height="34" rx="2"/>
+  <text x="224" y="261.5">3</text>
+  <rect class="ok" x="244.8" y="240" width="41.6" height="34" rx="2"/>
+  <text x="265.6" y="261.5">4</text>
+  <rect class="ok" x="286.4" y="240" width="41.6" height="34" rx="2"/>
+  <text x="307.2" y="261.5">5</text>
+  <rect class="ok" x="328" y="240" width="41.6" height="34" rx="2"/>
+  <text x="348.8" y="261.5">6</text>
+  <rect class="ok" x="369.6" y="240" width="41.6" height="34" rx="2"/>
+  <text x="390.4" y="261.5">7</text>
+  <rect class="ok" x="411.2" y="240" width="41.6" height="34" rx="2"/>
+  <text x="432" y="261.5">8</text>
+  <rect class="ok" x="452.8" y="240" width="41.6" height="34" rx="2"/>
+  <text x="473.6" y="261.5">9</text>
+  <rect class="warm" x="494.4" y="240" width="41.6" height="34" rx="2"/>
+  <text x="515.2" y="261.5">10</text>
+  <rect class="warm" x="536" y="240" width="41.6" height="34" rx="2"/>
+  <text x="556.8" y="261.5">11</text>
+  <rect class="wait" x="577.6" y="240" width="41.6" height="34" rx="2"/>
+  <text x="598.4" y="261.5">12</text>
+  <rect class="wait" x="619.2" y="240" width="41.6" height="34" rx="2"/>
+  <text x="640" y="261.5">13</text>
+  <rect class="wait" x="660.8" y="240" width="41.6" height="34" rx="2"/>
+  <text x="681.6" y="261.5">14</text>
+  <rect class="wait" x="702.4" y="240" width="41.6" height="34" rx="2"/>
+  <text x="723.2" y="261.5">15</text>
+  <rect class="wait" x="744" y="240" width="41.6" height="34" rx="2"/>
+  <text x="764.8" y="261.5">16</text>
+  <rect class="wait" x="785.6" y="240" width="41.6" height="34" rx="2"/>
+  <text x="806.4" y="261.5">17</text>
+  <rect class="wait" x="827.2" y="240" width="41.6" height="34" rx="2"/>
+  <text x="848" y="261.5">18</text>
+  <path class="axis" d="M607.5 207V217M607.5 212H900M900 207V217"/>
+  <text x="753.8" y="204" class="hint">150 ms</text>
+  <path class="axis" d="M120 295V305M120 300H494.4M494.4 295V305"/>
+  <text x="307.2" y="318" class="okText">① 各路都已覆盖：立即输出</text>
+  <path class="axis" d="M498.4 295V305M498.4 300H577.6M577.6 295V305"/>
+  <text x="538" y="318" class="hint"></text>
+  <text x="496.4" y="342" class="l">② 过了截止线：缺的一路按静音输出</text>
+  <path class="axis" d="M535.3 306L535.3 328"/>
+  <path class="axis" d="M581.6 295V305M581.6 300H868.8M868.8 295V305"/>
+  <text x="725.2" y="318" class="hint">还在等：系统声音可能只是晚到</text>
+  <text x="24" y="378" class="l">只有规则 ①，系统一静音，麦克风也录不进去；规则 ② 让等待有上限。</text>
+</svg>

@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" width="960" height="600" role="img" aria-label="特效耗时怎么抵消：提前放行，来不及就跳帧" font-family="'Segoe UI','Microsoft YaHei',sans-serif" text-anchor="middle">
+  <defs>
+    <marker id="grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6B7280"/></marker>
+    <marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2FA66A"/></marker>
+    <marker id="red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#E5484D"/></marker>
+    <style>
+      text { font-size: 13px; fill: #1F2329; }
+      .title { font-size: 16px; font-weight: 700; text-anchor: start; }
+      .head { font-size: 14px; font-weight: 700; }
+      .hint { font-size: 12px; fill: #6B7280; }
+      .l { text-anchor: start; }
+      .r { text-anchor: end; }
+      .okText { fill: #1E7F4F; font-weight: 600; }
+      .badText { fill: #C9353A; font-weight: 600; }
+      .infoText { fill: #2F5BD8; font-weight: 600; }
+      .halo { paint-order: stroke; stroke: #FFFFFF; stroke-width: 5px; stroke-linejoin: round; }
+      .haloPanel { paint-order: stroke; stroke: #F7F8FA; stroke-width: 5px; stroke-linejoin: round; }
+      .panel { fill: #F7F8FA; }
+      .ok { fill: #E3F5EB; stroke: #2FA66A; stroke-width: 1.5; }
+      .bad { fill: #FDE8E8; stroke: #E5484D; stroke-width: 1.5; stroke-dasharray: 5 3; }
+      .info { fill: #EAF0FF; stroke: #4C7DFF; stroke-width: 1.5; }
+      .mute { fill: #ECEEF2; stroke: #A3ABBA; stroke-width: 1.5; }
+      .wait { fill: #FFFFFF; stroke: #A3ABBA; stroke-width: 1.5; stroke-dasharray: 4 4; }
+      .warm { fill: #FFF3DC; stroke: #E0A030; stroke-width: 1.5; }
+      .axis { fill: none; stroke: #A3ABBA; stroke-width: 1.2; }
+      .guide { fill: none; stroke: #A3ABBA; stroke-width: 1.2; stroke-dasharray: 4 4; }
+      .flow { fill: none; stroke: #6B7280; stroke-width: 1.8; marker-end: url(#grey); }
+      .okFlow { fill: none; stroke: #2FA66A; stroke-width: 2.2; marker-end: url(#green); }
+      .badFlow { fill: none; stroke: #E5484D; stroke-width: 2.2; marker-end: url(#red); }
+      .okLine { fill: none; stroke: #2FA66A; stroke-width: 2.5; }
+      .badLine { fill: none; stroke: #E5484D; stroke-width: 2.5; }
+    </style>
+  </defs>
+  <rect width="960" height="600" fill="#FFFFFF"/>
+  <text x="24" y="32" class="title">特效耗时怎么抵消：提前放行，来不及就跳帧</text>
+
+  <!-- effects fast enough -->
+  <rect class="panel" x="16" y="50" width="928" height="262" rx="10"/>
+  <text x="36" y="78" class="head l">特效 30 ms，帧间隔 40 ms：跟得上</text>
+  <path class="guide" d="M318 110L318 262"/>
+  <text x="318" y="104" class="infoText">帧 1 应上屏</text>
+  <path class="guide" d="M466 110L466 262"/>
+  <text x="466" y="104" class="infoText">帧 2 应上屏</text>
+  <path class="guide" d="M614 110L614 262"/>
+  <text x="614" y="104" class="infoText">帧 3 应上屏</text>
+  <path class="guide" d="M762 110L762 262"/>
+  <text x="762" y="104" class="infoText">帧 4 应上屏</text>
+  <text x="156" y="148" class="r">到点才放行</text>
+  <text x="156" y="232" class="r">提前 30 ms 放行</text>
+  <rect class="warm" x="318" y="128" width="111" height="32" rx="2"/>
+  <text x="373.5" y="148.5">特效</text>
+  <path class="badLine" d="M429 124L429 166"/>
+  <text x="429" y="182" class="badText haloPanel">晚 30 ms</text>
+  <rect class="warm" x="207" y="212" width="111" height="32" rx="2"/>
+  <text x="262.5" y="232.5">特效</text>
+  <path class="okLine" d="M318 208L318 250"/>
+  <text x="318" y="266" class="okText haloPanel">准时</text>
+  <rect class="warm" x="466" y="128" width="111" height="32" rx="2"/>
+  <text x="521.5" y="148.5">特效</text>
+  <path class="badLine" d="M577 124L577 166"/>
+  <text x="577" y="182" class="badText haloPanel">晚 30 ms</text>
+  <rect class="warm" x="355" y="212" width="111" height="32" rx="2"/>
+  <text x="410.5" y="232.5">特效</text>
+  <path class="okLine" d="M466 208L466 250"/>
+  <text x="466" y="266" class="okText haloPanel">准时</text>
+  <rect class="warm" x="614" y="128" width="111" height="32" rx="2"/>
+  <text x="669.5" y="148.5">特效</text>
+  <path class="badLine" d="M725 124L725 166"/>
+  <text x="725" y="182" class="badText haloPanel">晚 30 ms</text>
+  <rect class="warm" x="503" y="212" width="111" height="32" rx="2"/>
+  <text x="558.5" y="232.5">特效</text>
+  <path class="okLine" d="M614 208L614 250"/>
+  <text x="614" y="266" class="okText haloPanel">准时</text>
+  <rect class="warm" x="762" y="128" width="111" height="32" rx="2"/>
+  <text x="817.5" y="148.5">特效</text>
+  <path class="badLine" d="M873 124L873 166"/>
+  <text x="873" y="182" class="badText haloPanel">晚 30 ms</text>
+  <rect class="warm" x="651" y="212" width="111" height="32" rx="2"/>
+  <text x="706.5" y="232.5">特效</text>
+  <path class="okLine" d="M762 208L762 250"/>
+  <text x="762" y="266" class="okText haloPanel">准时</text>
+  <text x="36" y="300" class="hint l">提前量 = 上一帧从放行到上屏的实测耗时，每帧更新。</text>
+
+  <!-- effects too slow -->
+  <rect class="panel" x="16" y="328" width="928" height="254" rx="10"/>
+  <text x="36" y="356" class="head l">特效 110 ms，帧间隔 40 ms：跟不上</text>
+  <text x="156" y="407" class="r">应上屏的帧</text>
+  <rect class="ok" x="382.5" y="386" width="48" height="32" rx="3"/>
+  <text x="406.5" y="406.5">帧 5</text>
+  <rect class="bad" x="468.5" y="386" width="48" height="32" rx="3"/>
+  <text x="492.5" y="406.5">帧 6</text>
+  <text x="492.5" y="380" class="badText">跳过</text>
+  <rect class="ok" x="554.5" y="386" width="48" height="32" rx="3"/>
+  <text x="578.5" y="406.5">帧 7</text>
+  <rect class="bad" x="640.5" y="386" width="48" height="32" rx="3"/>
+  <text x="664.5" y="406.5">帧 8</text>
+  <text x="664.5" y="380" class="badText">跳过</text>
+  <rect class="bad" x="726.5" y="386" width="48" height="32" rx="3"/>
+  <text x="750.5" y="406.5">帧 9</text>
+  <text x="750.5" y="380" class="badText">跳过</text>
+  <rect class="ok" x="812.5" y="386" width="48" height="32" rx="3"/>
+  <text x="836.5" y="406.5">帧 10</text>
+  <text x="156" y="479" class="r">渲染线程</text>
+  <rect class="warm" x="170" y="458" width="234.5" height="32" rx="2"/>
+  <text x="287.2" y="478.5">帧 5 的特效</text>
+  <path class="okLine" d="M406.5 454L406.5 496"/>
+  <path class="guide" d="M406.5 420L406.5 454"/>
+  <rect class="warm" x="406.5" y="458" width="234.5" height="32" rx="2"/>
+  <text x="523.8" y="478.5">帧 7 的特效</text>
+  <path class="okLine" d="M643 454L643 496"/>
+  <path class="guide" d="M578.5 420L578.5 454"/>
+  <rect class="warm" x="643" y="458" width="234.5" height="32" rx="2"/>
+  <text x="760.2" y="478.5">帧 10 的特效</text>
+  <path class="okLine" d="M879.5 454L879.5 496"/>
+  <path class="guide" d="M836.5 420L836.5 454"/>
+  <text x="406.5" y="512" class="okText">准时</text>
+  <text x="643" y="512" class="okText">晚 30 ms</text>
+  <text x="879.5" y="512" class="okText">晚 20 ms</text>
+  <text x="36" y="544" class="l">判断在进入特效之前：现在 + 特效耗时 − 应上屏时刻 &gt; 40 ms，就跳过。40 ms 以内的偏差察觉不到。</text>
+  <text x="36" y="566" class="hint l">例：帧 5 上屏时是 200 ms。帧 6 会晚 200 + 110 − 240 = 70 ms，跳过；帧 7 晚 30 ms，处理。</text>
+</svg>

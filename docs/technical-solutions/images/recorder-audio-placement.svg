@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 590" width="960" height="590" role="img" aria-label="音频包落在哪里：看它的时间戳离上一包的末尾有多远" font-family="'Segoe UI','Microsoft YaHei',sans-serif" text-anchor="middle">
+  <defs>
+    <marker id="grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6B7280"/></marker>
+    <marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2FA66A"/></marker>
+    <marker id="red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#E5484D"/></marker>
+    <style>
+      text { font-size: 13px; fill: #1F2329; }
+      .title { font-size: 16px; font-weight: 700; text-anchor: start; }
+      .head { font-size: 14px; font-weight: 700; }
+      .hint { font-size: 12px; fill: #6B7280; }
+      .l { text-anchor: start; }
+      .r { text-anchor: end; }
+      .okText { fill: #1E7F4F; font-weight: 600; }
+      .badText { fill: #C9353A; font-weight: 600; }
+      .infoText { fill: #2F5BD8; font-weight: 600; }
+      .halo { paint-order: stroke; stroke: #FFFFFF; stroke-width: 5px; stroke-linejoin: round; }
+      .haloPanel { paint-order: stroke; stroke: #F7F8FA; stroke-width: 5px; stroke-linejoin: round; }
+      .panel { fill: #F7F8FA; }
+      .ok { fill: #E3F5EB; stroke: #2FA66A; stroke-width: 1.5; }
+      .bad { fill: #FDE8E8; stroke: #E5484D; stroke-width: 1.5; stroke-dasharray: 5 3; }
+      .info { fill: #EAF0FF; stroke: #4C7DFF; stroke-width: 1.5; }
+      .mute { fill: #ECEEF2; stroke: #A3ABBA; stroke-width: 1.5; }
+      .wait { fill: #FFFFFF; stroke: #A3ABBA; stroke-width: 1.5; stroke-dasharray: 4 4; }
+      .warm { fill: #FFF3DC; stroke: #E0A030; stroke-width: 1.5; }
+      .axis { fill: none; stroke: #A3ABBA; stroke-width: 1.2; }
+      .guide { fill: none; stroke: #A3ABBA; stroke-width: 1.2; stroke-dasharray: 4 4; }
+      .flow { fill: none; stroke: #6B7280; stroke-width: 1.8; marker-end: url(#grey); }
+      .okFlow { fill: none; stroke: #2FA66A; stroke-width: 2.2; marker-end: url(#green); }
+      .badFlow { fill: none; stroke: #E5484D; stroke-width: 2.2; marker-end: url(#red); }
+      .okLine { fill: none; stroke: #2FA66A; stroke-width: 2.5; }
+      .badLine { fill: none; stroke: #E5484D; stroke-width: 2.5; }
+    </style>
+  </defs>
+  <rect width="960" height="590" fill="#FFFFFF"/>
+  <text x="24" y="32" class="title">音频包落在哪里：看它的时间戳离上一包的末尾有多远</text>
+  <text x="24" y="54" class="hint l">每个新包长 10 ms。虚线是上一包的末尾；上面一行是时间戳说的位置，下面一行是实际写入的位置。</text>
+
+  <!-- ① 抖动 -->
+  <rect class="panel" x="16" y="70" width="928" height="156" rx="10"/>
+  <text x="36" y="100" class="head l">① 抖动</text>
+  <text x="36" y="120" class="hint l">偏差 ≤ 20 ms</text>
+  <text x="200" y="130" class="hint r">时间戳</text>
+  <text x="200" y="190" class="hint r">写入</text>
+  <rect class="mute" x="220" y="168" width="180" height="34" rx="2"/>
+  <text x="310" y="189.5">已写入</text>
+  <path class="guide" d="M400 94L400 212"/>
+
+  <!-- ② 空洞 -->
+  <rect class="panel" x="16" y="240" width="928" height="156" rx="10"/>
+  <text x="36" y="270" class="head l">② 空洞</text>
+  <text x="36" y="290" class="hint l">晚了超过 20 ms</text>
+  <text x="200" y="300" class="hint r">时间戳</text>
+  <text x="200" y="360" class="hint r">写入</text>
+  <rect class="mute" x="220" y="338" width="180" height="34" rx="2"/>
+  <text x="310" y="359.5">已写入</text>
+  <path class="guide" d="M400 264L400 382"/>
+
+  <!-- ③ 重叠 -->
+  <rect class="panel" x="16" y="410" width="928" height="156" rx="10"/>
+  <text x="36" y="440" class="head l">③ 重叠</text>
+  <text x="36" y="460" class="hint l">早了超过 20 ms</text>
+  <text x="200" y="470" class="hint r">时间戳</text>
+  <text x="200" y="530" class="hint r">写入</text>
+  <rect class="mute" x="220" y="508" width="180" height="34" rx="2"/>
+  <text x="310" y="529.5">已写入</text>
+  <path class="guide" d="M400 434L400 552"/>
+  <rect class="info" x="424" y="108" width="60" height="34" rx="2"/>
+  <text x="454" y="129.5">新包</text>
+  <path class="axis" d="M400 91V101M400 96H424M424 91V101"/>
+  <text x="412" y="88" class="hint"></text>
+  <text x="430" y="100" class="hint l">晚 4 ms</text>
+  <rect class="ok" x="400" y="168" width="60" height="34" rx="2"/>
+  <text x="430" y="189.5">新包</text>
+  <path class="okFlow" d="M454 144L434 164"/>
+  <text x="690" y="132" class="l">忽略这点偏差，首尾相接。</text>
+  <text x="690" y="151" class="l">否则每个接缝都有细小的</text>
+  <text x="690" y="170" class="l">静音或重叠，听起来是爆音。</text>
+  <rect class="info" x="580" y="278" width="60" height="34" rx="2"/>
+  <text x="610" y="299.5">新包</text>
+  <path class="axis" d="M400 287V297M400 292H580M580 287V297"/>
+  <text x="490" y="284" class="hint">晚 30 ms</text>
+  <rect class="warm" x="400" y="338" width="180" height="34" rx="2"/>
+  <text x="490" y="359.5">补静音 30 ms</text>
+  <rect class="ok" x="580" y="338" width="60" height="34" rx="2"/>
+  <text x="610" y="359.5">新包</text>
+  <path class="okFlow" d="M610 314V334"/>
+  <text x="690" y="302" class="l">真的没有声音：保留空洞，</text>
+  <text x="690" y="321" class="l">后面的声音才不会提前。</text>
+  <rect class="bad" x="250" y="448" width="60" height="34" rx="2"/>
+  <text x="280" y="469.5">新包 1</text>
+  <rect class="bad" x="310" y="448" width="60" height="34" rx="2"/>
+  <text x="340" y="469.5">新包 2</text>
+  <rect class="bad" x="370" y="448" width="30" height="34" rx="2"/>
+  <rect class="ok" x="400" y="448" width="30" height="34" rx="2"/>
+  <text x="437" y="470" class="l">新包 3</text>
+  <path class="axis" d="M250 431V441M250 436H400M400 431V441"/>
+  <text x="325" y="428" class="hint"></text>
+  <text x="325" y="430" class="hint">早 25 ms</text>
+  <rect class="ok" x="400" y="508" width="30" height="34" rx="2"/>
+  <path class="okFlow" d="M415 484V504"/>
+  <text x="437" y="530" class="okText l">只接上超出末尾的 5 ms</text>
+  <text x="690" y="472" class="l">重叠处保留先写入的，丢弃</text>
+  <text x="690" y="491" class="l">后到的：先写入的可能已经</text>
+  <text x="690" y="510" class="l">混进输出，无法再改。</text>
+</svg>

@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520" role="img" aria-label="清空队列与递增世代的先后，决定旧帧会不会漏进来" font-family="'Segoe UI','Microsoft YaHei',sans-serif" text-anchor="middle">
+  <defs>
+    <marker id="grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6B7280"/></marker>
+    <marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2FA66A"/></marker>
+    <marker id="red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#E5484D"/></marker>
+    <style>
+      text { font-size: 13px; fill: #1F2329; }
+      .title { font-size: 16px; font-weight: 700; text-anchor: start; }
+      .head { font-size: 14px; font-weight: 700; }
+      .hint { font-size: 12px; fill: #6B7280; }
+      .l { text-anchor: start; }
+      .r { text-anchor: end; }
+      .okText { fill: #1E7F4F; font-weight: 600; }
+      .badText { fill: #C9353A; font-weight: 600; }
+      .infoText { fill: #2F5BD8; font-weight: 600; }
+      .halo { paint-order: stroke; stroke: #FFFFFF; stroke-width: 5px; stroke-linejoin: round; }
+      .haloPanel { paint-order: stroke; stroke: #F7F8FA; stroke-width: 5px; stroke-linejoin: round; }
+      .panel { fill: #F7F8FA; }
+      .ok { fill: #E3F5EB; stroke: #2FA66A; stroke-width: 1.5; }
+      .bad { fill: #FDE8E8; stroke: #E5484D; stroke-width: 1.5; stroke-dasharray: 5 3; }
+      .info { fill: #EAF0FF; stroke: #4C7DFF; stroke-width: 1.5; }
+      .mute { fill: #ECEEF2; stroke: #A3ABBA; stroke-width: 1.5; }
+      .wait { fill: #FFFFFF; stroke: #A3ABBA; stroke-width: 1.5; stroke-dasharray: 4 4; }
+      .warm { fill: #FFF3DC; stroke: #E0A030; stroke-width: 1.5; }
+      .axis { fill: none; stroke: #A3ABBA; stroke-width: 1.2; }
+      .guide { fill: none; stroke: #A3ABBA; stroke-width: 1.2; stroke-dasharray: 4 4; }
+      .flow { fill: none; stroke: #6B7280; stroke-width: 1.8; marker-end: url(#grey); }
+      .okFlow { fill: none; stroke: #2FA66A; stroke-width: 2.2; marker-end: url(#green); }
+      .badFlow { fill: none; stroke: #E5484D; stroke-width: 2.2; marker-end: url(#red); }
+      .okLine { fill: none; stroke: #2FA66A; stroke-width: 2.5; }
+      .badLine { fill: none; stroke: #E5484D; stroke-width: 2.5; }
+    </style>
+  </defs>
+  <rect width="960" height="520" fill="#FFFFFF"/>
+  <text x="24" y="32" class="title">清空队列与递增世代的先后，决定旧帧会不会漏进来</text>
+  <text x="24" y="54" class="hint l">seek 之前队列已满，解码线程手里还拿着一帧旧画面，正在等空位。</text>
+  <rect class="panel" x="16" y="70" width="458" height="432" rx="10"/>
+  <text x="36" y="98" class="head l">先清空，后递增：漏</text>
+  <rect class="wait" x="32" y="114" width="426" height="118" rx="8"/>
+  <text x="46" y="138" class="l">① 清空队列</text>
+  <rect class="info" x="362" y="122" width="84" height="26" rx="13"/>
+  <text x="404" y="139.5" class="infoText">世代 1</text>
+  <text x="94" y="222" class="hint">解码线程</text>
+  <rect class="warm" x="56" y="168" width="76" height="32" rx="3"/>
+  <text x="94" y="188.5">旧帧 · 1</text>
+  <rect class="mute" x="208" y="164" width="116" height="40" rx="4"/>
+  <text x="266" y="222" class="hint">队列</text>
+  <text x="266" y="189" class="hint">空</text>
+  <text x="336" y="180" class="hint l">队列有空位了，</text>
+  <text x="336" y="198" class="hint l">解码线程被唤醒</text>
+  <rect class="wait" x="32" y="240" width="426" height="118" rx="8"/>
+  <text x="46" y="264" class="l">② 解码线程把手里的旧帧送进来</text>
+  <rect class="info" x="362" y="248" width="84" height="26" rx="13"/>
+  <text x="404" y="265.5" class="infoText">世代 1</text>
+  <text x="94" y="348" class="hint">解码线程</text>
+  <rect class="wait" x="56" y="294" width="76" height="32" rx="3"/>
+  <text x="94" y="314.5" class="hint">已送出</text>
+  <rect class="mute" x="208" y="290" width="116" height="40" rx="4"/>
+  <text x="266" y="348" class="hint">队列</text>
+  <rect class="warm" x="212" y="294" width="35" height="32" rx="3"/>
+  <text x="229.5" y="314.5">1</text>
+  <path class="flow" d="M134 310L204 310"/>
+  <path class="badFlow" d="M326 310L362 310"/>
+  <text x="370" y="306" class="badText l">1 = 1，放行</text>
+  <text x="370" y="324" class="badText l">显示旧画面</text>
+  <rect class="wait" x="32" y="366" width="426" height="118" rx="8"/>
+  <text x="46" y="390" class="l">③ 递增世代</text>
+  <rect class="info" x="362" y="374" width="84" height="26" rx="13"/>
+  <text x="404" y="391.5" class="infoText">世代 1 → 2</text>
+  <text x="94" y="474" class="hint">解码线程</text>
+  <rect class="wait" x="56" y="420" width="76" height="32" rx="3"/>
+  <text x="94" y="440.5" class="hint">已送出</text>
+  <rect class="mute" x="208" y="416" width="116" height="40" rx="4"/>
+  <text x="266" y="474" class="hint">队列</text>
+  <text x="266" y="441" class="hint">空</text>
+  <text x="336" y="432" class="badText l">旧帧已经走了，</text>
+  <text x="336" y="450" class="badText l">现在递增太晚</text>
+  <rect class="panel" x="486" y="70" width="458" height="432" rx="10"/>
+  <text x="506" y="98" class="head l">先递增，后清空：不漏</text>
+  <rect class="wait" x="502" y="114" width="426" height="118" rx="8"/>
+  <text x="516" y="138" class="l">① 递增世代</text>
+  <rect class="info" x="832" y="122" width="84" height="26" rx="13"/>
+  <text x="874" y="139.5" class="infoText">世代 1 → 2</text>
+  <text x="564" y="222" class="hint">解码线程</text>
+  <rect class="warm" x="526" y="168" width="76" height="32" rx="3"/>
+  <text x="564" y="188.5">旧帧 · 1</text>
+  <rect class="mute" x="678" y="164" width="116" height="40" rx="4"/>
+  <text x="736" y="222" class="hint">队列</text>
+  <rect class="warm" x="682" y="168" width="35" height="32" rx="3"/>
+  <text x="699.5" y="188.5">1</text>
+  <rect class="warm" x="719" y="168" width="35" height="32" rx="3"/>
+  <text x="736.5" y="188.5">1</text>
+  <rect class="warm" x="756" y="168" width="35" height="32" rx="3"/>
+  <text x="773.5" y="188.5">1</text>
+  <text x="806" y="180" class="hint l">此前的数据</text>
+  <text x="806" y="198" class="hint l">全部过期</text>
+  <rect class="wait" x="502" y="240" width="426" height="118" rx="8"/>
+  <text x="516" y="264" class="l">② 清空队列</text>
+  <rect class="info" x="832" y="248" width="84" height="26" rx="13"/>
+  <text x="874" y="265.5" class="infoText">世代 2</text>
+  <text x="564" y="348" class="hint">解码线程</text>
+  <rect class="warm" x="526" y="294" width="76" height="32" rx="3"/>
+  <text x="564" y="314.5">旧帧 · 1</text>
+  <rect class="mute" x="678" y="290" width="116" height="40" rx="4"/>
+  <text x="736" y="348" class="hint">队列</text>
+  <text x="736" y="315" class="hint">空</text>
+  <text x="806" y="306" class="hint l">队列有空位了，</text>
+  <text x="806" y="324" class="hint l">解码线程被唤醒</text>
+  <rect class="wait" x="502" y="366" width="426" height="118" rx="8"/>
+  <text x="516" y="390" class="l">③ 解码线程把手里的旧帧送进来</text>
+  <rect class="info" x="832" y="374" width="84" height="26" rx="13"/>
+  <text x="874" y="391.5" class="infoText">世代 2</text>
+  <text x="564" y="474" class="hint">解码线程</text>
+  <rect class="wait" x="526" y="420" width="76" height="32" rx="3"/>
+  <text x="564" y="440.5" class="hint">已送出</text>
+  <rect class="mute" x="678" y="416" width="116" height="40" rx="4"/>
+  <text x="736" y="474" class="hint">队列</text>
+  <rect class="warm" x="682" y="420" width="35" height="32" rx="3"/>
+  <text x="699.5" y="440.5">1</text>
+  <path class="flow" d="M604 436L674 436"/>
+  <path class="okFlow" d="M796 436L832 436"/>
+  <text x="840" y="432" class="okText l">1 ≠ 2，丢弃</text>
+  <text x="840" y="450" class="okText l">只等新画面</text>
+</svg>

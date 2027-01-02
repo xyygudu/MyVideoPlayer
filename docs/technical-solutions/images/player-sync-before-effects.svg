@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 480" width="960" height="480" role="img" aria-label="暂停时调特效：原来要重新解码，现在只重过一次特效" font-family="'Segoe UI','Microsoft YaHei',sans-serif" text-anchor="middle">
+  <defs>
+    <marker id="grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6B7280"/></marker>
+    <marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2FA66A"/></marker>
+    <marker id="red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#E5484D"/></marker>
+    <style>
+      text { font-size: 13px; fill: #1F2329; }
+      .title { font-size: 16px; font-weight: 700; text-anchor: start; }
+      .head { font-size: 14px; font-weight: 700; }
+      .hint { font-size: 12px; fill: #6B7280; }
+      .l { text-anchor: start; }
+      .r { text-anchor: end; }
+      .okText { fill: #1E7F4F; font-weight: 600; }
+      .badText { fill: #C9353A; font-weight: 600; }
+      .infoText { fill: #2F5BD8; font-weight: 600; }
+      .halo { paint-order: stroke; stroke: #FFFFFF; stroke-width: 5px; stroke-linejoin: round; }
+      .haloPanel { paint-order: stroke; stroke: #F7F8FA; stroke-width: 5px; stroke-linejoin: round; }
+      .panel { fill: #F7F8FA; }
+      .ok { fill: #E3F5EB; stroke: #2FA66A; stroke-width: 1.5; }
+      .bad { fill: #FDE8E8; stroke: #E5484D; stroke-width: 1.5; stroke-dasharray: 5 3; }
+      .info { fill: #EAF0FF; stroke: #4C7DFF; stroke-width: 1.5; }
+      .mute { fill: #ECEEF2; stroke: #A3ABBA; stroke-width: 1.5; }
+      .wait { fill: #FFFFFF; stroke: #A3ABBA; stroke-width: 1.5; stroke-dasharray: 4 4; }
+      .warm { fill: #FFF3DC; stroke: #E0A030; stroke-width: 1.5; }
+      .axis { fill: none; stroke: #A3ABBA; stroke-width: 1.2; }
+      .guide { fill: none; stroke: #A3ABBA; stroke-width: 1.2; stroke-dasharray: 4 4; }
+      .flow { fill: none; stroke: #6B7280; stroke-width: 1.8; marker-end: url(#grey); }
+      .okFlow { fill: none; stroke: #2FA66A; stroke-width: 2.2; marker-end: url(#green); }
+      .badFlow { fill: none; stroke: #E5484D; stroke-width: 2.2; marker-end: url(#red); }
+      .okLine { fill: none; stroke: #2FA66A; stroke-width: 2.5; }
+      .badLine { fill: none; stroke: #E5484D; stroke-width: 2.5; }
+    </style>
+  </defs>
+  <rect width="960" height="480" fill="#FFFFFF"/>
+  <text x="24" y="32" class="title">暂停时调特效：原来要重新解码，现在只重过一次特效</text>
+
+  <!-- before -->
+  <rect class="panel" x="16" y="54" width="928" height="196" rx="10"/>
+  <text x="36" y="82" class="head l">原来：同步在特效之后</text>
+  <rect class="wait" x="146" y="98" width="300" height="74" rx="8"/>
+  <text x="156" y="188" class="hint l">解码线程</text>
+  <rect class="wait" x="600" y="98" width="324" height="74" rx="8"/>
+  <text x="914" y="188" class="hint r">渲染线程</text>
+  <rect class="info" x="36" y="112" width="80" height="46" rx="6"/>
+  <text x="76" y="139.5">解封装</text>
+  <rect class="info" x="160" y="112" width="100" height="46" rx="6"/>
+  <text x="210" y="139.5">解码</text>
+  <rect class="warm" x="322" y="112" width="110" height="46" rx="6"/>
+  <text x="377" y="139.5">特效</text>
+  <rect class="mute" x="478" y="112" width="90" height="46" rx="6"/>
+  <text x="523" y="132">队列</text>
+  <text x="523" y="149" class="hint">3 帧</text>
+  <rect class="info" x="626" y="112" width="110" height="46" rx="6"/>
+  <text x="681" y="139.5">同步</text>
+  <rect class="info" x="790" y="112" width="110" height="46" rx="6"/>
+  <text x="845" y="139.5">显示</text>
+  <path class="flow" d="M116 135L156 135"/>
+  <path class="flow" d="M260 135L318 135"/>
+  <path class="flow" d="M432 135L474 135"/>
+  <path class="flow" d="M568 135L622 135"/>
+  <path class="flow" d="M736 135L786 135"/>
+  <path class="badFlow" d="M845 160V212H76V164"/>
+  <text x="485" y="204" class="badText">屏幕上的帧已经过了特效，只能 seek 回它</text>
+  <text x="485" y="232" class="badText">从前一个关键帧重新解码到这一帧，再过特效：4K 长 GOP 素材最慢约 1 秒</text>
+
+  <!-- after -->
+  <rect class="panel" x="16" y="266" width="928" height="196" rx="10"/>
+  <text x="36" y="294" class="head l">现在：同步在特效之前</text>
+  <rect class="wait" x="146" y="310" width="128" height="74" rx="8"/>
+  <text x="156" y="400" class="hint l">解码线程</text>
+  <rect class="wait" x="394" y="310" width="530" height="74" rx="8"/>
+  <text x="914" y="400" class="hint r">渲染线程</text>
+  <rect class="info" x="36" y="324" width="80" height="46" rx="6"/>
+  <text x="76" y="351.5">解封装</text>
+  <rect class="info" x="160" y="324" width="100" height="46" rx="6"/>
+  <text x="210" y="351.5">解码</text>
+  <rect class="mute" x="292" y="324" width="90" height="46" rx="6"/>
+  <text x="337" y="344">队列</text>
+  <text x="337" y="361" class="hint">3 帧</text>
+  <rect class="ok" x="414" y="324" width="126" height="46" rx="6"/>
+  <text x="477" y="344">同步</text>
+  <text x="477" y="361" class="hint">保留特效前的帧</text>
+  <rect class="warm" x="620" y="324" width="110" height="46" rx="6"/>
+  <text x="675" y="351.5">特效</text>
+  <rect class="info" x="790" y="324" width="110" height="46" rx="6"/>
+  <text x="845" y="351.5">显示</text>
+  <path class="flow" d="M116 347L156 347"/>
+  <path class="flow" d="M260 347L288 347"/>
+  <path class="flow" d="M382 347L410 347"/>
+  <path class="flow" d="M540 347L616 347"/>
+  <path class="flow" d="M730 347L786 347"/>
+  <path class="okFlow" d="M477 372V424H845V376"/>
+  <text x="661" y="416" class="okText">把保留的帧再送一次，立即看到新效果</text>
+  <text x="661" y="444" class="okText">不解码，不动队列，播放位置也不变</text>
+</svg>
