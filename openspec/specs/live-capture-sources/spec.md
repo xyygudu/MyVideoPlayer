@@ -120,7 +120,7 @@ and camera subclasses), the platform capture backends behind
 - **THEN** 不尝试归还、不调用下游回调，结束本轮读取
 
 ### Requirement: CameraCaptureNode 采集摄像头
-`CameraCaptureNode(device_id)` SHALL 输出 BGRA 帧，pts 为帧到达时的运行时间。Windows 实现 SHALL 用 Media Foundation Source Reader（开启视频处理，以便解码 MJPEG 并转换为 RGB32），选择帧率不低于 24 中面积最接近 1280x720 的原生模式。读取失败或格式变化时 SHALL 关闭并每秒重开；`Interrupt()` 之后的所有读取 SHALL 立即返回。
+`CameraCaptureNode(device_id)` SHALL 输出 BGR0 帧（第四字节未定义，不是 alpha：Media Foundation 的 RGB32 把它留为 0），pts 为帧到达时的运行时间。Windows 实现 SHALL 用 Media Foundation Source Reader（开启视频处理，以便解码 MJPEG 并转换为 RGB32），选择帧率不低于 24 中面积最接近 1280x720 的原生模式。读取失败或格式变化时 SHALL 关闭并每秒重开；`Interrupt()` 之后的所有读取 SHALL 立即返回。
 
 #### Scenario: 摄像头被占用
 - **WHEN** 录制中摄像头被其他程序独占

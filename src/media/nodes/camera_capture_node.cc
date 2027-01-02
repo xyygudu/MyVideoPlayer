@@ -47,7 +47,8 @@ void CameraCaptureNode::CaptureStep() {
         SPDLOG_INFO("CameraCaptureNode: camera back");
         device_lost_ = false;
     }
-    MediaFrame frame = pool_.Acquire(source_->Width(), source_->Height(), AV_PIX_FMT_BGRA);
+    // BGR0, not BGRA: the camera's fourth byte is no alpha. Media Foundation leaves it at 0, i.e. invisible.
+    MediaFrame frame = pool_.Acquire(source_->Width(), source_->Height(), AV_PIX_FMT_BGR0);
     if (!frame.IsValid()) {
         SleepFor(kReopenInterval);
         return;

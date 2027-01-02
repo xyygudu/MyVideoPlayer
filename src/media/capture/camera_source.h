@@ -7,7 +7,8 @@
 
 namespace mvp::capture {
 
-/// Captures a video camera as BGRA frames.
+/// Captures a video camera as BGR0 frames: the fourth byte of a pixel is
+/// undefined, in particular it is no alpha.
 ///
 /// Threading: Open, Read and Close run on one thread (the capture thread);
 /// Interrupt may be called from any thread.
@@ -27,7 +28,7 @@ class CameraSource {
     virtual int Height() const = 0;
     virtual double FrameRate() const = 0;
     virtual std::string Description() const = 0;
-    /// Waits for the next frame and writes it as BGRA into `dst`
+    /// Waits for the next frame and writes it as BGR0 into `dst`
     /// (Width() x Height()).
     virtual ReadStatus Read(uint8_t* dst, int stride) = 0;
     /// Makes a Read() blocked in the device return soon, and every later

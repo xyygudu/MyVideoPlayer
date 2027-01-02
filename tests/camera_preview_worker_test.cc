@@ -77,7 +77,8 @@ class FakeCamera : public capture::CameraSource {
     std::string Description() const override { return id_; }
     ReadStatus Read(uint8_t* dst, int stride) override {
         std::this_thread::sleep_for(2ms);
-        std::fill_n(dst, static_cast<size_t>(stride) * Height(), uint8_t{128});
+        constexpr uint8_t kGray[4] = {128, 128, 128, 0};  // Media Foundation leaves the fourth byte at 0
+        for (int i = 0; i < stride * Height(); ++i) dst[i] = kGray[i % 4];
         return ReadStatus::kFrame;
     }
     void Interrupt() override {}
@@ -151,6 +152,23 @@ TEST_F(CameraPreviewWorkerTest, QuickSwitchingOpensOnlyTheLastCameraOneAtATime) 
     EXPECT_EQ(cameras_.Opened(), (std::vector<std::string>{"a", "c"}));
     EXPECT_EQ(cameras_.MostInUse(), 1);
     EXPECT_EQ(frames_, 0);
+}
+
+// The byte a camera leaves unused was taken for alpha: a preview nobody could see.
+TEST_F(CameraPreviewWorkerTest, PicturesAreOpaque) {
+    std::promise<CapturedFrame> first;
+    std::atomic<bool> delivered{false};
+    cameras_.LetThemOpen();
+    worker_.Start({"a", 64, [&](const CapturedFrame& frame) { if (!delivered.exchange(true)) first.set_value(frame); }, [] {}});
+    std::future<CapturedFrame> picture = first.get_future();
+    const bool shown = picture.wait_for(kTimeout) == std::future_status::ready;
+    worker_.Stop();
+    ASSERT_TRUE(shown);
+    const CapturedFrame frame = picture.get();
+    ASSERT_EQ(frame.rgba.size(), size_t{64 * 48 * 4});
+    for (size_t i = 0; i < frame.rgba.size(); ++i) {
+        ASSERT_EQ(frame.rgba[i], i % 4 == 3 ? 255 : 128) << "byte " << i;
+    }
 }
 
 TEST_F(CameraPreviewWorkerTest, ReportsACameraThatCannotBeOpenedAndCanTryAgain) {

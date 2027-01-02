@@ -13,7 +13,7 @@ class CameraSource;
 
 namespace mvp::graph {
 
-/// Captures a camera as BGRA frames at the camera's own rate, stamped with
+/// Captures a camera as BGR0 frames at the camera's own rate, stamped with
 /// the running time at which they arrive. A camera that fails (unplugged,
 /// taken by another application) is reopened every second; the size may
 /// differ afterwards, so consumers go by each frame's own size.
