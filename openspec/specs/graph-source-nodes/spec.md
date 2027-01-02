@@ -57,6 +57,31 @@ DemuxNode SHALL 将每个输出包的 pts/dts 减去容器 `start_time`，使时
 - **WHEN** 播放时间戳从 10 秒开始的 TS 文件
 - **THEN** 起播时 `CurrentPosition()` 与屏幕帧 pts 都小于 2 秒，`Duration()` 约为文件实际时长
 
+### Requirement: DemuxNode 上报数据真正结束的位置
+容器声称的时长可能与数据不符（例如下载不完整的文件）。读到文件末尾时，DemuxNode SHALL 在 EOS 之前向总线投递 `kSourceEnd`，`pts` 为最近一次重定位以来送出的包的最晚结束时间。此间没有送出任何包，或容器带 `AVFMT_TS_DISCONT` 标志（时间戳可能跳变）时，SHALL 不投递。
+
+#### Scenario: 截断的文件
+- **WHEN** 文件声称 30 秒，数据在 12 秒处结束，读到末尾
+- **THEN** 投递 `kSourceEnd`，`pts` 约为 12
+
+#### Scenario: 直接 seek 到末尾
+- **WHEN** seek 后第一次读取就返回 EOF
+- **THEN** 不投递 `kSourceEnd`
+
+### Requirement: DemuxNode 不 seek 到截断文件缺失的部分
+索引位于文件开头的容器（MP4/MOV faststart）即使被截断，索引仍描述全部样本，按它 seek 会落到文件之外，读不到任何包。主导流（有视频时为视频流）的索引指向文件末尾之外时，DemuxNode SHALL 把 seek 目标限制在该流最后一个完整样本处。
+
+#### Scenario: 没有下载完的 MP4
+- **WHEN** 对索引在开头、只有前 12 秒数据的 30 秒 MP4 执行 `Seek(25.0)`
+- **THEN** 从第 12 秒之前的关键帧开始读到文件末尾，屏幕显示最后一帧
+
+### Requirement: 越过末尾的精确 seek 给出最后一帧
+精确 seek 的目标晚于最后一个视频帧时，视频 DecoderNode SHALL 在 EOS 之前输出追赶过程中丢弃的最后一帧（mpv 同样保留它以备是最后一帧）。音频不输出。
+
+#### Scenario: 目标超出末尾
+- **WHEN** 对 6 秒的文件执行 `Seek(11.0, SeekMode::kExact)`
+- **THEN** 解码器输出最后一帧，随后输出 EOS
+
 ### Requirement: DemuxNode 可选折叠时间戳跳变
 DemuxNode SHALL 接受 `DemuxOptions{correct_ts_discontinuities}`（默认 false）。开启且容器带 `AVFMT_TS_DISCONT` 标志时，DemuxNode SHALL 按流跟踪期望的下一个 DTS，当实际 DTS 偏离超过阈值或明显后退时，把偏差累加进一个跨流共享的偏移量并平移此后所有包（ffmpeg 命令行 `ts_discontinuity_detect` 语义），记录告警；seek 时 SHALL 清空跟踪状态与偏移。播放 SHALL 不开启（ffplay 语义）。
 

@@ -14,6 +14,7 @@ namespace mvp::graph {
 enum class CommandType {
     kSeek,         // Reposition playback to a target position
     kResize,       // Output window size changed
+    kRedraw,       // Effect settings changed: show the frame on screen with them
     kEndOfStream,  // Live sources finish: stop capturing and send EOS downstream
 };
 

@@ -1,5 +1,6 @@
 #include "nodes/demux_node.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 
@@ -13,6 +14,7 @@ extern "C" {
 #include "graph/graph_command.h"
 #include "graph/media_format.h"
 #include "graph/media_graph.h"
+#include "probe/truncated_input.h"
 
 namespace mvp::graph {
 
@@ -142,6 +144,10 @@ bool DemuxNode::OpenFile() {
         return false;
     }
     start_offset_us_ = (format_ctx_->start_time != AV_NOPTS_VALUE) ? format_ctx_->start_time : 0;
+    const int lead_stream = video_stream_index_ >= 0 ? video_stream_index_ : audio_stream_index_;
+    if (lead_stream >= 0 && lead_stream < static_cast<int>(format_ctx_->nb_streams)) {
+        last_seekable_us_ = TruncatedStreamEnd(format_ctx_, lead_stream);
+    }
     return true;
 }
 
@@ -279,7 +285,8 @@ bool DemuxNode::HandlePendingSeek() {
         return false;
     }
     // Positions live on the rebased timeline; the container's is offset.
-    const int64_t target = static_cast<int64_t>(pos * AV_TIME_BASE) + start_offset_us_;
+    const int64_t wanted = static_cast<int64_t>(pos * AV_TIME_BASE) + start_offset_us_;
+    const int64_t target = std::min(wanted, last_seekable_us_.value_or(wanted));
     // Nearest keyframe at or before the target; decoders drop up to it.
     const int ret = avformat_seek_file(format_ctx_, -1, INT64_MIN, target, target, 0);
     if (ret < 0) {
@@ -291,6 +298,7 @@ bool DemuxNode::HandlePendingSeek() {
     discont_offset_us_ = 0;
     video_dts_ = DtsTrack{};
     audio_dts_ = DtsTrack{};
+    data_end_.reset();
     return true;
 }
 
@@ -322,6 +330,22 @@ void DemuxNode::PostError(const std::string& detail) {
     }
 }
 
+void DemuxNode::TrackDataEnd(const AVPacket& pkt, double time_base) {
+    const int64_t start = pkt.pts != AV_NOPTS_VALUE ? pkt.pts : pkt.dts;
+    if (start != AV_NOPTS_VALUE) {
+        const double end = static_cast<double>(start + pkt.duration) * time_base;
+        data_end_ = std::max(data_end_.value_or(end), end);
+    }
+}
+
+void DemuxNode::ReportDataEnd() {
+    // Where timestamps may jump, the last ones say nothing about the length.
+    const bool continuous = (format_ctx_->iformat->flags & AVFMT_TS_DISCONT) == 0;
+    if (graph_ && continuous && data_end_) {
+        graph_->Bus().Post({GraphMessageType::kSourceEnd, this, local_serial_, {}, *data_end_});
+    }
+}
+
 bool DemuxNode::RoutePacket(AVPacketPtr pkt, OutputPort* video_port,
                             OutputPort* audio_port) {
     int stream_index = pkt->stream_index;
@@ -341,6 +365,7 @@ bool DemuxNode::RoutePacket(AVPacketPtr pkt, OutputPort* video_port,
         CorrectDiscontinuity(pkt.get(), stream_index,
                              target == video_port ? video_dts_ : audio_dts_);
     }
+    TrackDataEnd(*pkt.get(), av_q2d(stream->time_base));
     Timestamp ts;
     ts.pts = (pkt->pts != AV_NOPTS_VALUE) ? pkt->pts * av_q2d(stream->time_base)
                                           : 0.0;
@@ -411,6 +436,7 @@ void DemuxNode::HandleReadFailure(int ret, int& read_errors, OutputPort* video_p
     // avio flags EOF on IO errors too; a set pb->error tells them apart.
     const bool io_error = format_ctx_->pb && format_ctx_->pb->error < 0;
     if (!io_error && (ret == AVERROR_EOF || avio_feof(format_ctx_->pb))) {
+        ReportDataEnd();
         EmitEos(video_port, audio_port);
         WaitForWakeup(std::nullopt);  // Sleep until a seek or Stop, no polling.
         return;

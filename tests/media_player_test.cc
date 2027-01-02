@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <vector>
@@ -45,8 +46,10 @@ class MediaPlayerTest : public ::testing::Test {
 
     void TearDown() override { player_.Close(); }
 
-    void OpenAndPlay(const std::string& clip) {
-        ASSERT_TRUE(player_.Open(test::MediaPath(clip)));
+    void OpenAndPlay(const std::string& clip) { OpenAndPlayFile(test::MediaPath(clip)); }
+
+    void OpenAndPlayFile(const std::string& path) {
+        ASSERT_TRUE(player_.Open(path));
         player_.Play();
         ASSERT_TRUE(WaitUntil([this] { return player_.GetPipelineInfo().frames_presented > 0; }, 5s))
             << "no frame presented";
@@ -159,6 +162,65 @@ TEST_F(MediaPlayerTest, EndlessKeyframeSeeksKeepShowingPictures) {
         << "the newest request was lost: shows " << shown.pts << ", wanted " << target;
 }
 
+// --- Files that end before the length they claim ---
+
+// An incomplete download of a 30 s clip: claims 30 s, holds roughly the first 12 s.
+std::string TruncatedCopy(const std::string& clip) {
+    const std::string path = test::ScratchPath("truncated_" + clip);
+    std::filesystem::copy_file(test::MediaPath(clip), path);
+    std::filesystem::resize_file(path, std::filesystem::file_size(path) * 2 / 5);
+    return path;
+}
+
+// Such a seek used to show nothing and report a position the file does not have.
+TEST_F(MediaPlayerTest, SeekPastTheEndOfATruncatedFileShowsItsLastPicture) {
+    for (const char* clip : {"index_at_end.mkv", "index_at_start.mp4"}) {
+        SCOPED_TRACE(clip);
+        OpenAndPlayFile(TruncatedCopy(clip));
+        player_.Seek(25.0);
+
+        ASSERT_TRUE(WaitForState(PlaybackState::kFinished));
+        const double end = player_.Duration();
+        EXPECT_GT(end, 8.0);
+        EXPECT_LT(end, 20.0);
+        EXPECT_NEAR(player_.CaptureFrame().pts, end, 0.3);
+        EXPECT_NEAR(player_.CurrentPosition(), end, 0.3);
+
+        player_.Seek(end / 2);
+        CapturedFrame shown;
+        EXPECT_TRUE(WaitForRedraw([&](const CapturedFrame& f) { return std::abs(f.pts - end / 2) < 0.05; }, &shown))
+            << "shows " << shown.pts;
+        player_.Close();
+    }
+}
+
+TEST_F(MediaPlayerTest, AnIndexAtTheStartTellsTheRealLengthBeforePlaying) {
+    ASSERT_TRUE(player_.Open(test::MediaPath("index_at_start.mp4")));
+    EXPECT_NEAR(player_.Duration(), 30.0, 0.1);
+    ASSERT_TRUE(player_.Open(TruncatedCopy("index_at_start.mp4")));
+    EXPECT_GT(player_.Duration(), 8.0);
+    EXPECT_LT(player_.Duration(), 20.0);
+}
+
+TEST_F(MediaPlayerTest, PausedSeekPastTheEndShowsTheLastPictureOnEveryDecoder) {
+    for (const bool hardware : {true, false}) {
+        SCOPED_TRACE(hardware ? "hardware" : "software");
+        PlayerOptions options;
+        options.hardware_decode = hardware;
+        player_.SetOptions(options);
+        OpenAndPlay(kMainClip);
+        player_.Pause();
+        const double end = player_.Duration();
+        player_.Seek(end + 5.0);
+        CapturedFrame shown;
+        EXPECT_TRUE(WaitForRedraw([&](const CapturedFrame& f) { return f.pts > end - 0.3; }, &shown))
+            << "shows " << shown.pts;
+        EXPECT_NEAR(player_.Duration(), end, 1e-6) << "a correct length must not change";
+        EXPECT_TRUE(WaitUntil([&] { return player_.CurrentPosition() <= end + 0.1; }, 2s)) << player_.CurrentPosition();
+        player_.Close();
+    }
+}
+
 // --- Effects on every processing path ---
 
 struct EffectPath {
@@ -219,6 +281,55 @@ INSTANTIATE_TEST_SUITE_P(Paths, EffectPathTest, ::testing::ValuesIn(kEffectPaths
                          [](const ::testing::TestParamInfo<EffectPath>& info) {
                              return std::string(info.param.name);
                          });
+
+// Each change used to decode again from the keyframe before the frame on
+// screen: the further apart the keyframes, the longer the picture lagged.
+TEST_F(MediaPlayerTest, PausedEffectChangesKeepUpWithASlider) {
+    OpenAndPlay("one_keyframe_20s.mp4");
+    player_.Pause();
+    player_.Seek(19.0);
+    CapturedFrame shown;
+    ASSERT_TRUE(WaitForRedraw([](const CapturedFrame& f) { return std::abs(f.pts - 19.0) < 0.05; }, &shown));
+
+    const int64_t before = player_.GetPipelineInfo().frames_presented;
+    const auto end = std::chrono::steady_clock::now() + 1s;
+    for (int i = 0; std::chrono::steady_clock::now() < end; ++i) {
+        player_.SetEffectParam("color", "brightness", EffectParamValue(0.002f * static_cast<float>(i % 100)));
+        test::PumpFor(10ms);
+    }
+    EXPECT_GE(player_.GetPipelineInfo().frames_presented - before, 25);
+    EXPECT_NEAR(player_.CaptureFrame().pts, 19.0, 0.05);
+}
+
+TEST_F(MediaPlayerTest, EffectChangesAfterTheEndRedrawTheLastPicture) {
+    OpenAndPlay(kMainClip);
+    player_.Seek(player_.Duration() - 0.5);
+    ASSERT_TRUE(WaitForState(PlaybackState::kFinished));
+    const CapturedFrame last = player_.CaptureFrame();
+
+    player_.SetEffectParam("color", "brightness", EffectParamValue(0.4f));
+    CapturedFrame shown;
+    EXPECT_TRUE(WaitForRedraw([&](const CapturedFrame& f) { return MeanLuma(f) > MeanLuma(last) + 20; }, &shown));
+    EXPECT_NEAR(shown.pts, last.pts, 1e-3);
+    EXPECT_EQ(player_.State(), PlaybackState::kFinished);
+}
+
+TEST_F(MediaPlayerTest, ResizingRedrawsThePictureWhilePausedAndAfterTheEnd) {
+    const auto redraws_after_resize = [this](int width) {
+        const int64_t before = player_.GetPipelineInfo().frames_presented;
+        player_.NotifyWindowResized(width, 360);
+        return WaitUntil([&] { return player_.GetPipelineInfo().frames_presented > before; }, 2s);
+    };
+    OpenAndPlay(kMainClip);
+    PauseAndCapture();
+    EXPECT_TRUE(redraws_after_resize(600));
+    EXPECT_EQ(player_.State(), PlaybackState::kPaused);
+
+    player_.Seek(player_.Duration() - 0.5);
+    player_.Play();
+    ASSERT_TRUE(WaitForState(PlaybackState::kFinished));
+    EXPECT_TRUE(redraws_after_resize(620));
+}
 
 // A general transform resamples; every path must agree on the result (pure
 // rotations used to snap to quarter turns on the CPU path).

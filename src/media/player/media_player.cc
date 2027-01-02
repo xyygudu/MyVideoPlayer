@@ -64,6 +64,7 @@ bool MediaPlayer::Impl::CloseInternal() {
     video_renderer_.Close();
 
     info_ = SourceInfo{};
+    data_end_.reset();
     video_stream_index_ = -1;
     audio_stream_index_ = -1;
     sink_count_ = 0;
@@ -144,7 +145,6 @@ void MediaPlayer::Impl::SeekLocked(double position_seconds, SeekMode mode) {
     }
     waiting_keyframe_seek_.reset();
     eos_sinks_.clear();
-    refresh_again_ = false;  // The seek decodes through the current effect settings.
     if (state_ == PlaybackState::kFinished) {
         state_ = PlaybackState::kPaused;  // EOS paused the graph; stay paused.
     }
@@ -164,11 +164,9 @@ double MediaPlayer::Impl::Duration() const {
 
 double MediaPlayer::Impl::CurrentPosition() const {
     std::lock_guard lock(mutex_);
-    if (waiting_keyframe_seek_) {
-        return *waiting_keyframe_seek_;
-    }
     IClock* clock = graph_ ? graph_->MasterClock() : nullptr;
-    return clock ? clock->Get() : 0.0;
+    const double position = waiting_keyframe_seek_.value_or(clock ? clock->Get() : 0.0);
+    return data_end_ ? std::min(position, *data_end_) : position;  // A seek may aim past the end.
 }
 
 double MediaPlayer::Impl::VideoFps() const {
@@ -264,21 +262,21 @@ void MediaPlayer::Impl::SetEffectParam(const std::string& effect_id,
                                        const std::string& param_id, EffectParamValue value) {
     std::lock_guard lock(mutex_);
     if (effect_manager_.SetParam(effect_id, param_id, value)) {
-        RefreshLocked();
+        RedrawLocked();
     }
 }
 
 void MediaPlayer::Impl::SetEffectEnabled(const std::string& effect_id, bool enabled) {
     std::lock_guard lock(mutex_);
     if (effect_manager_.SetEnabled(effect_id, enabled)) {
-        RefreshLocked();
+        RedrawLocked();
     }
 }
 
 void MediaPlayer::Impl::ResetEffectParams(const std::string& effect_id) {
     std::lock_guard lock(mutex_);
     if (effect_manager_.ResetParams(effect_id)) {
-        RefreshLocked();
+        RedrawLocked();
     }
 }
 

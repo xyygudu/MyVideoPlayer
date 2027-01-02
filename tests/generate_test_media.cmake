@@ -94,6 +94,12 @@ run_ffmpeg(-f lavfi -i "sine=r=48000:d=1" -af "asetpts='PTS+gte(T,0.25)*36000/TB
 
 # Long enough to cancel a transcode half-way.
 make_clip("${D}/long_30s.mp4" 30 640x360 25 440 44100 2)
+# The same with its index at the end, which a truncated copy loses, and at
+# the start, where it describes the missing part, too.
+run_ffmpeg(-i "${D}/long_30s.mp4" -c copy "${D}/index_at_end.mkv")
+run_ffmpeg(-i "${D}/long_30s.mp4" -c copy -movflags +faststart "${D}/index_at_start.mp4")
+# Only the first picture is a keyframe (the later options win).
+make_clip("${D}/one_keyframe_20s.mp4" 20 1280x720 25 440 44100 2 -g 9999 -keyint_min 9999 -sc_threshold 0)
 # Frames that last 0.5 s.
 make_clip("${D}/h264_aac_2fps.mp4" 6 320x240 2 440 44100 2)
 # Transport stream whose timestamps start at 10 s.

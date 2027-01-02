@@ -27,9 +27,9 @@ class MediaGraph;
 ///
 /// - NodeType: kTransform (via IEffectNode)
 /// - ThreadingMode: kPassive (see openspec/changes/video-effect-chain/
-///   design.md for why fusing this with the decode thread is the right
-///   default, and how it can be promoted to kActive later without any
-///   changes to MediaGraph/Port)
+///   design.md for why fusing this with the upstream node's thread is the
+///   right default, and how it can be promoted to kActive later without
+///   any changes to MediaGraph/Port)
 ///
 /// Geometry is applied via backward mapping: for every destination pixel,
 /// the inverse of the (rotate -> flip -> scale -> translate) affine
@@ -120,7 +120,7 @@ class TransformEffectNode : public IEffectNode {
 
     MediaGraph* graph_{nullptr};
     // Created in Prepare from the graph GPU device; null = CPU path only.
-    // Used on the processing (upstream decode) thread only.
+    // Used on the processing (upstream Active node's) thread only.
     std::unique_ptr<gpu::VideoPass> gpu_pass_;
     bool logged_gpu_failure_{false};
 };

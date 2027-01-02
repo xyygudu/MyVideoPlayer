@@ -52,7 +52,8 @@ class LinkCapacity {
 /// One fan-in consumer, any number of input links. Take a snapshot BEFORE
 /// scanning the queues: a push between the scan and Wait() changes the
 /// generation, so that Wait() cannot sleep through it. Abort is permanent
-/// for this run; bind a new signal when reusing the links.
+/// for this run; bind a new signal when reusing the links. A consumer with
+/// something to do besides its links (commands) is woken with Notify(), too.
 class LinkReadySignal {
   public:
     struct State {
@@ -78,9 +79,6 @@ class LinkReadySignal {
         changed_.notify_all();
     }
 
-  private:
-    friend class Link;
-
     void Notify() {
         {
             std::lock_guard lock(mutex_);
@@ -89,6 +87,7 @@ class LinkReadySignal {
         changed_.notify_one();
     }
 
+  private:
     mutable std::mutex mutex_;
     std::condition_variable changed_;
     State state_;

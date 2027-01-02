@@ -155,7 +155,7 @@ MediaGraph SHALL NOT 持有播放状态，也 SHALL NOT 在节点线程上回调
 仲裁 SHALL 只在协商期执行一次，运行期不切换。
 
 #### Scenario: Consumer reads master clock during its own negotiation
-- **WHEN** VideoSinkNode::Negotiate() 执行
+- **WHEN** VideoSyncNode::Negotiate() 执行
 - **THEN** `graph->MasterClock()` 已完成仲裁，返回最终主时钟
 
 #### Scenario: Arbitration is order-independent
@@ -271,16 +271,16 @@ INode SHALL 提供 `virtual void OnCommand(const Command& cmd)` 和 `virtual voi
 - **THEN** 未覆写 OnCommand 的节点忽略该命令，关心的节点各自重置状态
 
 ### Requirement: MediaGraph 缓存源时长元数据
-MediaPlayer SHALL 缓存源 duration（来自 SourceProbe），Duration() 查询读缓存值，不在运行期访问 DemuxNode。
+MediaPlayer SHALL 缓存源 duration（来自 SourceProbe，由 `kSourceEnd` 校正，见 playback-control），Duration() 查询读缓存值，不在运行期访问 DemuxNode。
 
 #### Scenario: 播放中查询时长
 - **WHEN** 播放过程中调用 Duration()
-- **THEN** 直接返回 Open 时探测到的时长，不与 demux 线程交互
+- **THEN** 直接返回缓存的时长，不与 demux 线程交互
 
 ### Requirement: MessageBus 承载节点上报
 `MediaGraph` SHALL 拥有一个 `MessageBus`，通过 `Bus()` 暴露。节点 SHALL 只经 `Bus().Post(GraphMessage)` 向应用层上报，`Post` SHALL NOT 阻塞在消费者上，总线关闭后投递被静默丢弃。
 
-`GraphMessage` SHALL 包含：`type`（`kEos`、`kError`、`kDeviceLost`、`kFirstFrame`）、`source`（投递节点）、`serial`（触发该消息的数据所属 seek 世代）、`detail`（错误描述）、`pts`（`kFirstFrame` 时为该帧显示时间）。
+`GraphMessage` SHALL 包含：`type`（`kEos`、`kError`、`kDeviceLost`、`kFirstFrame`、`kSourceEnd`）、`source`（投递节点）、`serial`（触发该消息的数据所属 seek 世代）、`detail`（错误描述）、`pts`（`kFirstFrame` 时为该帧显示时间，`kSourceEnd` 时为数据结束的时间）。
 
 facade SHALL 以单一事件线程 `Wait()` 消费总线，并以 `serial` 与当前世代比较丢弃过期消息；`Shutdown()` SHALL 唤醒消费者并使其退出。
 

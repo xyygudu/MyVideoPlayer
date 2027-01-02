@@ -8,7 +8,7 @@ mechanism; each node decides how to respond.
 系统 SHALL 定义 `Command` 结构体和 `CommandType` 枚举，作为图中高层控制意图的载体。
 
 ```cpp
-enum class CommandType { kSeek, kResize, kEndOfStream };
+enum class CommandType { kSeek, kResize, kRedraw, kEndOfStream };
 struct Command {
     CommandType type;
     double position{0.0};  // kSeek
@@ -18,7 +18,7 @@ struct Command {
 };
 ```
 
-Command SHALL 只表达高层控制意图，不表达机制步骤。flush、drop_until_pts、渲染器重建等机制 SHALL 由节点响应命令时内部处理。参数字段按命令类型使用。`kEndOfStream` 表示"实时源结束"：实时源停止采集并向下游推送 EOS，其余节点忽略。
+Command SHALL 只表达高层控制意图，不表达机制步骤。flush、drop_until_pts、渲染器重建等机制 SHALL 由节点响应命令时内部处理。参数字段按命令类型使用。`kRedraw` 表示"特效设置已改变，用它们重新显示屏幕上的帧"。`kEndOfStream` 表示"实时源结束"：实时源停止采集并向下游推送 EOS，其余节点忽略。
 
 #### Scenario: 加新命令不改接口
 - **WHEN** 未来需要支持暂停步进
@@ -43,7 +43,7 @@ facade SHALL 通过 graph 广播该意图，SHALL NOT 直接调用渲染器的�
 
 #### Scenario: 暂停态窗口缩放立即重新布局
 - **WHEN** 播放暂停时拖拽窗口改变尺寸
-- **THEN** VideoSinkNode 应用新尺寸并重绘当前帧，无需恢复播放
+- **THEN** VideoSyncNode 重绘当前帧，VideoSinkNode 在此之前应用新尺寸，无需恢复播放
 
 #### Scenario: 图未建立时尺寸不丢失
 - **WHEN** 尚未打开文件时窗口被缩放

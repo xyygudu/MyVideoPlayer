@@ -110,4 +110,12 @@ void OutputPort::AbortLink() {
     }
 }
 
+void RelayVideoFrameCaps(InputPort& input, OutputPort& output) {
+    const FormatCaps base = FormatCaps::VideoFrames();
+    output.SetCaps(base);
+    const auto relayed =
+        output.IsConnected() ? FormatCaps::Intersect(base, output.Peer()->Caps()) : std::nullopt;
+    input.SetCaps(relayed.value_or(base));
+}
+
 }  // namespace mvp::graph

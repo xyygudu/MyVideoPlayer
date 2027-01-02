@@ -1,6 +1,6 @@
 ## Purpose
 
-Defines the video sink's absolute display timeline (frame_timer) and how each
+Defines VideoSyncNode's absolute display timeline (frame_timer) and how each
 frame's delay is corrected against the master clock, following ffplay.
 ## Requirements
 ### Requirement: frame_timer maintains absolute display timeline
@@ -43,7 +43,7 @@ frame's delay is corrected against the master clock, following ffplay.
 - **THEN** 不修正，delay 保持帧间隔
 
 ### Requirement: actual_wait derived from frame_timer vs wall-clock
-系统 SHALL 计算 `actual_wait = frame_timer_ - Clock::Now()`。若 actual_wait > 0，SHALL 一直等到该时刻：等待按 kMaxSleepSeconds 分片，以便及时响应暂停、seek 与停止，但总等待时长 SHALL NOT 被封顶（2fps 视频每帧要等 0.5 秒）；若 actual_wait 在 [负阈值, 0] 范围内，立即显示。
+系统 SHALL 计算 `actual_wait = frame_timer_ - Clock::Now()`，即距离该帧应上屏的时间；放行时刻 SHALL 再提前特效与渲染的实测耗时（见 graph-sink-nodes）。若仍需等待，SHALL 一直等到该时刻：等待按 kMaxSleepSeconds 分片，以便及时响应暂停、seek 与停止，但总等待时长 SHALL NOT 被封顶（2fps 视频每帧要等 0.5 秒）；若 actual_wait 在 [负阈值, 0] 范围内，立即显示。
 
 #### Scenario: Positive actual_wait triggers sleep
 - **WHEN** frame_timer_ = 1040ms, Clock::Now() = 1000ms

@@ -30,6 +30,8 @@ if (actual_sleep > 0) sleep(actual_sleep);
 
 ## 2. 缺少连续丢帧保护机制
 
+> **已解决（2027-01-02）**：`VideoSyncNode::ShouldSkip` 只在特效与渲染跟不上帧率时跳帧，解码慢时不跳；画面静止满 0.5 秒必定放行一帧。按时间而不是下文建议的按帧数设上限，与帧率无关。
+
 ### 问题
 
 当 `diff < -kDropThreshold` 时无条件丢帧，没有上限计数。

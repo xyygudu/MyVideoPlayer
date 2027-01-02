@@ -8,6 +8,8 @@
 
 ## 1. 两个 Sink 的暂停等待都是轮询，且唤醒原因不显式
 
+> **视频侧已解决（2027-01-02）**：显示时序移到 `VideoSyncNode`，它在 `LinkReadySignal` 上等待，新数据、seek、重绘、恢复播放与停止都经同一个信号唤醒。音频侧仍为轮询，原因见下文「改进建议」末尾。
+
 ### 问题
 
 `VideoSinkNode::RenderLoop` 与 `AudioSinkNode::AudioLoop` 在暂停时都用固定睡眠轮询：

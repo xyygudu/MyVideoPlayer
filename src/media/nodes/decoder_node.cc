@@ -20,9 +20,10 @@ namespace mvp::graph {
 
 namespace {
 
-// Frames held downstream at once (link depth + the sink's current frame) must
-// not starve the decoder's fixed surface pool (mpv hwdec-extra-frames).
-constexpr int kExtraHwFrames = 6;
+// Frames held downstream at once (link depth + the ones VideoSyncNode shows,
+// skips and waits with) must not starve the decoder's fixed surface pool
+// (mpv hwdec-extra-frames).
+constexpr int kExtraHwFrames = 7;
 
 // Builds the decoder surface pool here instead of letting FFmpeg do it, so the
 // GPU device can refine it (e.g. shader-readable surfaces for GPU passes).
@@ -320,29 +321,36 @@ void DecoderNode::DrainFrames() {
         const double frame_pts = offline_
             ? SetOfflineFrameTiming(*frame.get(), time_base_)
             : (frame->pts != AV_NOPTS_VALUE ? frame->pts * av_q2d(time_base_) : 0.0);
-        if (DropForSeek(frame_pts)) {
-            continue;
+        if (!DropForSeek(frame, frame_pts)) {
+            PushFrame(frame.get(), frame_pts);
         }
-        MaybeAnnounceFormat(frame.get());
-
-        Timestamp ts;
-        ts.pts = frame_pts;
-        ts.time_base = {time_base_.num, time_base_.den};
-        MediaBuffer buf(MediaFrame(frame.get()), ts);
-        buf.set_serial(current_serial_);
-        output_port_->Push(std::move(buf));
     }
 }
 
-bool DecoderNode::DropForSeek(double frame_pts) {
+void DecoderNode::PushFrame(const AVFrame* frame, double pts) {
+    MaybeAnnounceFormat(frame);
+    Timestamp ts;
+    ts.pts = pts;
+    ts.time_base = {time_base_.num, time_base_.den};
+    MediaBuffer buf{MediaFrame(frame), ts};
+    buf.set_serial(current_serial_);
+    output_port_->Push(std::move(buf));
+}
+
+bool DecoderNode::DropForSeek(AVFramePtr& frame, double frame_pts) {
     if (seek_target_ == kNoDropTarget) {
         return false;
     }
     if (frame_pts < seek_target_) {
+        if (media_type_ == MediaType::kVideo) {
+            last_dropped_ = std::move(frame);
+            last_dropped_pts_ = frame_pts;
+        }
         return true;
     }
     codec_ctx_->skip_frame = AVDISCARD_DEFAULT;
     seek_target_ = kNoDropTarget;
+    last_dropped_.reset();
     SPDLOG_DEBUG("{}: drop cleared at pts={:.3f}", name_, frame_pts);
     return false;
 }
@@ -393,6 +401,7 @@ void DecoderNode::MaybeFlushOnSerialChange(int serial) {
     avcodec_flush_buffers(codec_ctx_);
     last_serial_ = serial;
     seek_target_ = DropTargetFor(serial);
+    last_dropped_.reset();
     // AVDISCARD_NONREF accelerates software catch-up by skipping non-ref
     // frames. Hardware decode keeps AVDISCARD_DEFAULT: NONREF is not yet
     // validated with D3D11VA (see docs/improvements/seek-performance.md).
@@ -424,6 +433,11 @@ void DecoderNode::HandleEos() {
         SPDLOG_WARN("{}: entering drain mode failed: {}", name_, AvErrorString(ret));
     }
     DrainFrames();
+    if (last_dropped_) {
+        // The seek aimed past the last frame: show that one, not nothing.
+        PushFrame(last_dropped_->get(), last_dropped_pts_);
+        last_dropped_.reset();
+    }
     output_port_->Push(MediaBuffer::MakeEos(current_serial_));
 }
 

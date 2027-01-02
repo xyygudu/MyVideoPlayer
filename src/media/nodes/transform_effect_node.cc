@@ -29,19 +29,7 @@ TransformEffectNode::TransformEffectNode(bool allow_gpu) : allow_gpu_(allow_gpu)
 
 TransformEffectNode::~TransformEffectNode() = default;
 
-void TransformEffectNode::DeclareCaps() {
-    // Format-transparent over raw video frames: narrow with compatible
-    // downstream video constraints, but never relay packet or audio caps.
-    const FormatCaps base = FormatCaps::VideoFrames();
-    output_port_->SetCaps(base);
-    if (output_port_->IsConnected()) {
-        if (const auto relayed = FormatCaps::Intersect(base, output_port_->Peer()->Caps())) {
-            input_port_->SetCaps(*relayed);
-            return;
-        }
-    }
-    input_port_->SetCaps(base);
-}
+void TransformEffectNode::DeclareCaps() { RelayVideoFrameCaps(*input_port_, *output_port_); }
 
 bool TransformEffectNode::Negotiate() {
     if (!input_port_->IsConnected()) {

@@ -1,4 +1,4 @@
-﻿# av-sync Specification
+# av-sync Specification
 
 ## Purpose
 
@@ -27,19 +27,19 @@
 转码等非实时场景无任何时钟提供者，`MasterClock()` SHALL 返回 nullptr。
 
 #### Scenario: Audio sink wins arbitration
-- **WHEN** 图中同时存在 AudioSinkNode 与 VideoSinkNode
+- **WHEN** 图中同时存在 AudioSinkNode 与 VideoSyncNode
 - **THEN** AudioSinkNode 的时钟优先级更高，`MasterClock()` 返回其时钟
 
 #### Scenario: Video sink wins when no audio
-- **WHEN** 图中只有 VideoSinkNode 提供时钟
-- **THEN** `MasterClock()` 返回 VideoSinkNode 自身的时钟
+- **WHEN** 图中只有 VideoSyncNode 提供时钟
+- **THEN** `MasterClock()` 返回 VideoSyncNode 自身的时钟
 
 #### Scenario: Transcode graph has no clock
 - **WHEN** 转码图（Demux→Decoder→Encoder→Mux）完成协商
 - **THEN** `MasterClock()` 返回 nullptr，无节点因缺少时钟而失败
 
 ### Requirement: Video sink syncs against external reference or free-runs
-`VideoSinkNode` SHALL 在协商期取得 `MediaGraph::MasterClock()`，并据此选择走时策略：
+`VideoSyncNode` SHALL 在协商期取得 `MediaGraph::MasterClock()`，并据此选择走时策略：
 - 主时钟不是自身时钟 → 从钟模式，按 frame_timer 累积算法向主时钟收敛
 - 主时钟是自身时钟或为空 → 自由走时，基于帧间隔与系统时钟自驱动显示节奏
 
@@ -47,12 +47,12 @@
 
 #### Scenario: Slaved to audio clock
 - **WHEN** 主时钟为 AudioSinkNode 提供的时钟
-- **THEN** VideoSinkNode 按 `diff = pts - MasterClock()->Get()` 修正显示延迟
+- **THEN** VideoSyncNode 按 `diff = pts - MasterClock()->Get()` 修正显示延迟
 
 #### Scenario: Free-run when self is master
-- **WHEN** `MasterClock()` 与 VideoSinkNode 自身时钟为同一对象
-- **THEN** VideoSinkNode 按帧间隔自驱动，不读取任何外部时钟
+- **WHEN** `MasterClock()` 与 VideoSyncNode 自身时钟为同一对象
+- **THEN** VideoSyncNode 按帧间隔自驱动，不读取任何外部时钟
 
 #### Scenario: External clock takes over without node changes
 - **WHEN** 未来接入优先级高于音频的外部时钟提供者
-- **THEN** VideoSinkNode 与 AudioSinkNode 自动降为从钟，两个节点的代码无需改动
+- **THEN** VideoSyncNode 与 AudioSinkNode 自动降为从钟，两个节点的代码无需改动

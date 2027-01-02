@@ -128,6 +128,10 @@ class OutputPort {
     std::unique_ptr<Link> link_;
 };
 
+/// DeclareCaps of a node that passes video frames on in the format it gets
+/// them: accepts what the next node accepts, but never packets or audio.
+void RelayVideoFrameCaps(InputPort& input, OutputPort& output);
+
 }  // namespace mvp::graph
 
 #endif  // MVP_GRAPH_PORT_H_

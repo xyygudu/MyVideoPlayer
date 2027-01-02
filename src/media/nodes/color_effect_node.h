@@ -101,7 +101,7 @@ class ColorEffectNode : public IEffectNode {
 
     MediaGraph* graph_{nullptr};
     // Created in Prepare from the graph GPU device; null = CPU path only.
-    // Used on the processing (upstream decode) thread only.
+    // Used on the processing (upstream Active node's) thread only.
     std::unique_ptr<gpu::VideoPass> gpu_pass_;
     bool logged_gpu_failure_{false};
 };

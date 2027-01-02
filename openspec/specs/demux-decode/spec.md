@@ -157,7 +157,7 @@ DemuxNode/DecoderNode/AudioSinkNode SHALL 覆写 OnCommand 响应 kSeek：DemuxN
 - **THEN** DemuxNode RequestSeek、DecoderNode SetDropUntilPts（仅 kExact）、AudioSinkNode FlushSdlBuffer
 
 ### Requirement: 硬件解码帧池由解码器按设备细化
-DecoderNode 带硬件打开时 SHALL 设置 `extra_hw_frames`,为下游在途帧(链路深度 + sink 当前帧)预留解码 surface。`get_format` 选中设备硬件格式时 SHALL 自行创建帧池:`avcodec_get_hw_frames_parameters` 生成参数、补齐 FFmpeg 自动路径保证的工作 surface 数、调用 `GpuDevice::RefineDecoderFrames`、`av_hwframe_ctx_init`;任一步失败 SHALL 记录日志并退回 FFmpeg 默认帧池,不影响解码。解码器 SHALL 只依赖 `GpuDevice` 接口,不出现平台类型。
+DecoderNode 带硬件打开时 SHALL 设置 `extra_hw_frames`,为下游在途帧(链路深度 + VideoSyncNode 正在显示、已跳过与等待放行的帧)预留解码 surface。`get_format` 选中设备硬件格式时 SHALL 自行创建帧池:`avcodec_get_hw_frames_parameters` 生成参数、补齐 FFmpeg 自动路径保证的工作 surface 数、调用 `GpuDevice::RefineDecoderFrames`、`av_hwframe_ctx_init`;任一步失败 SHALL 记录日志并退回 FFmpeg 默认帧池,不影响解码。解码器 SHALL 只依赖 `GpuDevice` 接口,不出现平台类型。
 
 #### Scenario: 细化后的帧池可被 GPU pass 读取
 - **WHEN** 硬件解码打开且设备支持对解码格式采样

@@ -21,11 +21,11 @@ MediaPlayer SHALL NOT 持有 Clock 实例，也 SHALL NOT 在建图时注入时�
 
 #### Scenario: Open builds correct graph topology
 - **WHEN** 打开包含音视频流的 MP4 文件
-- **THEN** 图拓扑为 DemuxNode（Source）分出 2 个 DecoderNode，分别连到 VideoSinkNode 和 AudioSinkNode
+- **THEN** 图拓扑为 DemuxNode（Source）分出 2 个 DecoderNode，分别连到 VideoSyncNode（其后依次为特效节点与 VideoSinkNode）和 AudioSinkNode
 
 #### Scenario: Open pure video file (no audio)
 - **WHEN** 打开无音频流的文件
-- **THEN** 仅创建视频 DecoderNode→VideoSinkNode，主时钟仲裁后落在 VideoSinkNode 自身，其进入自由走时
+- **THEN** 仅创建视频分支，主时钟仲裁后落在 VideoSyncNode 自身，其进入自由走时
 
 #### Scenario: Play/Pause/Seek delegates to graph
 - **WHEN** 调用 Play() / Pause() / Seek(30.0)

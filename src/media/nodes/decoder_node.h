@@ -5,6 +5,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -52,7 +53,8 @@ class MediaGraph;  // Forward declaration to avoid circular include
 /// - Worker thread pulls from input Link, sends to output port
 /// - Seek catch-up: an exact seek drops the frames before its target
 ///   (software decode also skips non-reference frames meanwhile); a
-///   keyframe seek outputs from the keyframe the demuxer landed on
+///   keyframe seek outputs from the keyframe the demuxer landed on. An exact
+///   seek past the last video frame outputs that frame (mpv does, too)
 /// - EOF handling: null packet → drain → push EOS downstream
 class DecoderNode : public INode {
   public:
@@ -102,9 +104,11 @@ class DecoderNode : public INode {
     void DrainFrames();
     void CloseCodec();
 
-    // DrainFrames helper.
-    /// True while seek catch-up discards frames before the target PTS.
-    bool DropForSeek(double frame_pts);
+    // DrainFrames helpers.
+    /// Takes `frame` and returns true while seek catch-up discards frames
+    /// before the target PTS.
+    bool DropForSeek(AVFramePtr& frame, double frame_pts);
+    void PushFrame(const AVFrame* frame, double pts);
 
     // Prepare helpers (resource allocation)
     bool FindAndOpenCodec(const AVCodecParameters* codecpar);
@@ -178,7 +182,11 @@ class DecoderNode : public INode {
     };
     std::mutex drop_target_mutex_;
     DropTarget drop_target_;  // Guarded by drop_target_mutex_.
-    double seek_target_{kNoDropTarget};  // Decode thread only: latched target.
+    // Decode thread only: the latched target, and the newest video frame
+    // dropped on the way there in case it is the last one.
+    double seek_target_{kNoDropTarget};
+    std::optional<AVFramePtr> last_dropped_;
+    double last_dropped_pts_{0.0};
 
     int last_serial_{0};     // Tracks seek epoch for flush-on-seek detection
     int current_serial_{0};  // Epoch of the packet being decoded; stamps output

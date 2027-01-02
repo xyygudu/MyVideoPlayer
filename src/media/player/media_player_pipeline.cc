@@ -1,6 +1,7 @@
 // MediaPlayer::Impl, part 2: building/replacing the playback graph and the
 // event thread that reacts to what the graph reports.
 #include <algorithm>
+#include <cmath>
 #include <optional>
 
 #include <spdlog/spdlog.h>
@@ -11,6 +12,7 @@
 #include "nodes/demux_node.h"
 #include "nodes/transform_effect_node.h"
 #include "nodes/video_sink_node.h"
+#include "nodes/video_sync_node.h"
 #include "player/media_player_impl.h"
 #include "sync/clock.h"
 
@@ -21,6 +23,10 @@ namespace {
 // sync timing.
 constexpr int kVideoFrameDepth = 3;
 constexpr int kAudioFrameDepth = 9;
+
+// Containers round, and streams rarely end together: only a larger error
+// makes the length they claim wrong.
+constexpr double kDurationTolerance = 1.0;
 
 // A GPU that keeps losing its device would rebuild forever.
 constexpr int kMaxRecoveries = 3;
@@ -67,6 +73,7 @@ bool MediaPlayer::Impl::BuildGraph() {
 void MediaPlayer::Impl::WireVideoBranch(graph::OutputPort* demux_output) {
     auto* vdec = static_cast<graph::DecoderNode*>(
         graph_->AddNode(std::make_unique<graph::DecoderNode>(options_.hardware_decode)));
+    graph::INode* vsync = graph_->AddNode(std::make_unique<graph::VideoSyncNode>());
     auto* vsink = static_cast<graph::VideoSinkNode*>(
         graph_->AddNode(std::make_unique<graph::VideoSinkNode>()));
     vsink->SetRenderer(&video_renderer_);
@@ -74,7 +81,9 @@ void MediaPlayer::Impl::WireVideoBranch(graph::OutputPort* demux_output) {
     video_sink_ = vsink;
 
     graph_->Connect(demux_output, vdec->Inputs()[0], graph::LinkCapacity::ForPackets());
-    graph::OutputPort* effect_out = WireVideoEffects(vdec);
+    graph_->Connect(vdec->Outputs()[0], vsync->Inputs()[0], graph::LinkCapacity::ForFrames(kVideoFrameDepth));
+    // Effects come after the sync node, so it can show a frame again with new settings.
+    graph::OutputPort* effect_out = WireVideoEffects(vsync->Outputs()[0]);
     graph_->Connect(effect_out, vsink->Inputs()[0],
                     graph::LinkCapacity::ForFrames(kVideoFrameDepth));
 }
@@ -90,13 +99,13 @@ void MediaPlayer::Impl::WireAudioBranch(graph::OutputPort* demux_output) {
                     graph::LinkCapacity::ForFrames(kAudioFrameDepth));
 }
 
-graph::OutputPort* MediaPlayer::Impl::WireVideoEffects(graph::DecoderNode* vdec) {
+graph::OutputPort* MediaPlayer::Impl::WireVideoEffects(graph::OutputPort* upstream) {
     auto* transform = static_cast<graph::TransformEffectNode*>(graph_->AddNode(
         std::make_unique<graph::TransformEffectNode>(options_.gpu_effects)));
     auto* color = static_cast<graph::ColorEffectNode*>(graph_->AddNode(
         std::make_unique<graph::ColorEffectNode>(options_.gpu_effects)));
 
-    graph_->Connect(vdec->Outputs()[0], transform->Inputs()[0],
+    graph_->Connect(upstream, transform->Inputs()[0],
                     graph::LinkCapacity::ForFrames(kVideoFrameDepth));
     graph_->Connect(transform->Outputs()[0], color->Inputs()[0],
                     graph::LinkCapacity::ForFrames(kVideoFrameDepth));
@@ -122,7 +131,6 @@ void MediaPlayer::Impl::TeardownGraphLocked() {
     eos_sinks_.clear();
     eos_epoch_ = -1;
     settled_epoch_ = -1;
-    refresh_again_ = false;
     keyframe_epoch_ = -1;
     waiting_keyframe_seek_.reset();
     started_ = false;
@@ -153,8 +161,7 @@ bool MediaPlayer::Impl::RebuildLocked(bool recover_device) {
 
 double MediaPlayer::Impl::ResumePositionLocked() const {
     double pts = 0.0;
-    int serial = 0;
-    if (video_sink_ && video_sink_->DisplayedPosition(&pts, &serial)) {
+    if (video_sink_ && video_sink_->DisplayedPosition(&pts)) {
         return pts;  // Exactly the frame on screen.
     }
     IClock* clock = graph_ ? graph_->MasterClock() : nullptr;
@@ -183,37 +190,16 @@ void MediaPlayer::Impl::ResumeStateLocked(PlaybackState previous, bool was_start
     }
 }
 
-// Effects run upstream of the sink, so a change made while paused shows only
-// once the frame on screen is decoded again through the new chain (mpv's
-// refresh seek). One refresh decodes at a time; changes arriving meanwhile
-// are folded into a single follow-up.
-void MediaPlayer::Impl::RefreshLocked() {
-    if (!video_sink_ ||
-        (state_ != PlaybackState::kPaused && state_ != PlaybackState::kFinished)) {
-        return;  // Playing frames already pass through the new settings.
-    }
-    if (settled_epoch_ != graph_->SeekEpoch()) {
-        refresh_again_ = true;
-        return;
-    }
-    double pts = 0.0;
-    int serial = 0;
-    if (!video_sink_->DisplayedPosition(&pts, &serial)) {
-        return;
-    }
-    SPDLOG_DEBUG("MediaPlayer: refreshing the frame at {:.3f}s", pts);
-    graph_->Seek(pts, SeekMode::kExact);
-    eos_sinks_.clear();
+void MediaPlayer::Impl::RedrawLocked() {
+    if (state_ == PlaybackState::kPaused || state_ == PlaybackState::kFinished) {
+        graph_->SendCommand({graph::CommandType::kRedraw});
+    }  // Else the next frame passes through the new settings anyway.
 }
 
 void MediaPlayer::Impl::SettleEpochLocked(int serial) {
     settled_epoch_ = serial;
     if (waiting_keyframe_seek_) {
-        // Decodes through the current effect settings, so it covers a refresh.
         SeekLocked(*waiting_keyframe_seek_, SeekMode::kKeyframe);
-    } else if (refresh_again_) {
-        refresh_again_ = false;
-        RefreshLocked();
     }
 }
 
@@ -276,6 +262,9 @@ void MediaPlayer::Impl::HandleMessage(const graph::GraphMessage& msg) {
                     SettleEpochLocked(msg.serial);
                 }
                 return;
+            case graph::GraphMessageType::kSourceEnd:
+                HandleSourceEndLocked(msg.pts);
+                return;
             case graph::GraphMessageType::kEos:
                 if (!HandleEosLocked(msg)) {
                     return;
@@ -298,7 +287,7 @@ bool MediaPlayer::Impl::HandleEosLocked(const graph::GraphMessage& msg) {
     if (msg.source == video_sink_) {
         SettleEpochLocked(msg.serial);  // A seek past the last frame shows none.
         if (msg.serial != graph_->SeekEpoch()) {
-            return false;  // Settling started a refresh, a new epoch.
+            return false;  // Settling started the next seek, a new epoch.
         }
     }
     if (state_ != PlaybackState::kPlaying && state_ != PlaybackState::kPaused) {
@@ -316,6 +305,17 @@ bool MediaPlayer::Impl::HandleEosLocked(const graph::GraphMessage& msg) {
     graph_->SetPaused(true);
     state_ = PlaybackState::kFinished;
     return true;
+}
+
+// A truncated file still claims its full length: most of the progress bar
+// would lead nowhere.
+void MediaPlayer::Impl::HandleSourceEndLocked(double end) {
+    // The farthest end seen: in some files timestamps shift a little with each seek.
+    data_end_ = std::max(data_end_.value_or(end), end);
+    if (std::abs(*data_end_ - info_.duration) > kDurationTolerance) {
+        SPDLOG_WARN("MediaPlayer: duration {:.2f}s is wrong, the data ends at {:.2f}s", info_.duration, *data_end_);
+        info_.duration = *data_end_;
+    }
 }
 
 void MediaPlayer::Impl::HandleErrorLocked(const graph::GraphMessage& msg) {

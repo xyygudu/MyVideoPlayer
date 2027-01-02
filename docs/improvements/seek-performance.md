@@ -123,7 +123,7 @@ frame_queue_->Push(SerialFrame{std::move(frame), pkt_serial, false});
 
 ## 4. Seek 后第一帧未跳过 A/V sync delay
 
-> **已解决（2026-10-24）**：VideoSinkNode 的渲染线程按 seek epoch 维护时间线（`Timeline`），新 epoch 的第一帧立即呈现并以它为基准重置 `frame_timer_`（ffplay 在 serial 变化时同样重置 frame_timer）；控制线程不再跨线程改写 `frame_timer_`。下文保留作为问题记录。
+> **已解决（2026-10-24）**：VideoSyncNode（当时为 VideoSinkNode）的线程按 seek epoch 维护时间线（`Timeline`），新 epoch 的第一帧立即呈现并以它为基准重置 `frame_timer_`（ffplay 在 serial 变化时同样重置 frame_timer）；控制线程不再跨线程改写 `frame_timer_`。下文保留作为问题记录。
 
 ### 问题
 
@@ -153,7 +153,7 @@ if (seek_just_done_) {
 
 ## 5. 缺少 Seek 请求合并机制
 
-> **已解决（2027-01-01）**：拖动中的关键帧 seek 在前一个出画面之前只保留最新目标，由 `kFirstFrame` 触发下一个（`MediaPlayer::Impl::SettleEpochLocked`，与暂停特效刷新同一机制）。精确 seek 立即执行并取代在途的 seek，所以松手后的定位不会排队。没有照搬下文的定时器 / 渲染循环触发方案。
+> **已解决（2027-01-01）**：拖动中的关键帧 seek 在前一个出画面之前只保留最新目标，由 `kFirstFrame` 触发下一个（`MediaPlayer::Impl::SettleEpochLocked`）。精确 seek 立即执行并取代在途的 seek，所以松手后的定位不会排队。没有照搬下文的定时器 / 渲染循环触发方案。
 
 ### 问题
 

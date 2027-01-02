@@ -18,7 +18,8 @@ enum class GraphMessageType {
     kEos,         // A sink played out (or the muxer finalized) end-of-stream
     kError,       // A node hit a runtime error it cannot recover from
     kDeviceLost,  // The GPU device went away; the pipeline must be rebuilt
-    kFirstFrame,  // A video sink presented the first frame of a seek epoch
+    kFirstFrame,  // The first frame of a seek epoch is on screen
+    kSourceEnd,   // A source has read its last packet
 };
 
 struct GraphMessage {
@@ -28,7 +29,7 @@ struct GraphMessage {
     /// the message stale; the consumer compares it against the current epoch.
     int serial{0};
     std::string detail;
-    double pts{0.0};  // kFirstFrame: presentation time of that frame
+    double pts{0.0};  // kFirstFrame: that frame's; kSourceEnd: where the data ends
 };
 
 /// Carries GraphMessages from node worker threads to the single thread that

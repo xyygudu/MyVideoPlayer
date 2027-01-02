@@ -73,7 +73,7 @@ class MediaPlayer::Impl {
     bool BuildGraph();
     void WireVideoBranch(graph::OutputPort* demux_output);
     void WireAudioBranch(graph::OutputPort* demux_output);
-    graph::OutputPort* WireVideoEffects(graph::DecoderNode* vdec);
+    graph::OutputPort* WireVideoEffects(graph::OutputPort* upstream);
     void TeardownGraphLocked();
     /// Rebuilds the graph at the current position, keeping play/pause state
     /// and effect settings (options change, GPU device loss).
@@ -81,8 +81,8 @@ class MediaPlayer::Impl {
     double ResumePositionLocked() const;
     void RestoreEffectsLocked(const std::vector<EffectInfo>& effects);
     void ResumeStateLocked(PlaybackState previous, bool was_started);
-    /// Shows effect changes while paused by decoding the frame on screen again.
-    void RefreshLocked();
+    /// Shows changed effect settings on the frame on screen when no other follows.
+    void RedrawLocked();
     /// The current epoch reached the screen (or ended): start what waited for it.
     void SettleEpochLocked(int serial);
 
@@ -93,6 +93,8 @@ class MediaPlayer::Impl {
     void HandleMessage(const graph::GraphMessage& msg);
     /// True when this EOS completes playback (every sink reported it).
     bool HandleEosLocked(const graph::GraphMessage& msg);
+    /// The demuxer read all data; it ends at `end` seconds.
+    void HandleSourceEndLocked(double end);
     void HandleErrorLocked(const graph::GraphMessage& msg);
     void HandleDeviceLostLocked();
 
@@ -103,8 +105,10 @@ class MediaPlayer::Impl {
 
     PlayerOptions options_;
 
-    // Source meta (populated by SourceProbe in Open, consumed by BuildGraph)
+    // Source meta (populated by SourceProbe in Open, consumed by BuildGraph).
+    // The duration is the container's claim until HandleSourceEndLocked.
     SourceInfo info_;
+    std::optional<double> data_end_;  // Known once the demuxer has got there
 
     // Selected stream indices (default: first of each type, -1 = none)
     int video_stream_index_{-1};
@@ -114,10 +118,7 @@ class MediaPlayer::Impl {
     std::set<const graph::INode*> eos_sinks_;
     int eos_epoch_{-1};
 
-    // Latest epoch whose first frame (or EOS) reached the video sink; a
-    // refresh requested before then is folded into one follow-up.
-    int settled_epoch_{-1};
-    bool refresh_again_{false};
+    int settled_epoch_{-1};   // Latest epoch whose first frame (or EOS) reached the video sink
     int keyframe_epoch_{-1};  // Epoch of the latest keyframe seek
     // Newest keyframe seek requested while another one is under way.
     std::optional<double> waiting_keyframe_seek_;

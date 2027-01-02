@@ -47,6 +47,8 @@ struct DemuxOptions {
 /// - Timeline: packet timestamps are rebased so the container start time is
 ///   0 (mpv's rebase-start-time), so positions, seeks and the clock agree for
 ///   MPEG-TS and other sources that do not start at zero
+/// - End: reports where the data really ends as kSourceEnd on the graph bus;
+///   the container's own duration is wrong for e.g. truncated files
 /// - Errors: transient read errors are retried; a persistent one is posted
 ///   to the graph bus as kError instead of masquerading as end-of-stream
 class DemuxNode : public INode {
@@ -111,6 +113,8 @@ class DemuxNode : public INode {
                      OutputPort* audio_port);
     void RefreshLocalSerial();
     void PostError(const std::string& detail);
+    void TrackDataEnd(const AVPacket& pkt, double time_base);
+    void ReportDataEnd();
 
     // Discontinuity correction state of one stream (demux thread only).
     static constexpr int64_t kNoDts = std::numeric_limits<int64_t>::min();
@@ -157,6 +161,9 @@ class DemuxNode : public INode {
     // Container start time (AV_TIME_BASE units) subtracted from every packet.
     // Written by Open() before the worker starts; read-only afterwards.
     int64_t start_offset_us_{0};
+    // Last position to seek to in a truncated file: the demuxer trusts the
+    // index and would go where there is nothing to read. Written by Open().
+    std::optional<int64_t> last_seekable_us_;
 
     // Seek epoch latched from the graph after each reposition. Worker only.
     int local_serial_{0};
@@ -165,6 +172,10 @@ class DemuxNode : public INode {
     int64_t discont_offset_us_{0};
     DtsTrack video_dts_;
     DtsTrack audio_dts_;
+
+    // Latest end of a packet routed since the last reposition (worker only).
+    // Empty after a seek straight to the end, which says nothing about it.
+    std::optional<double> data_end_;
 };
 
 }  // namespace mvp::graph

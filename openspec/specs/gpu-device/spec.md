@@ -44,7 +44,7 @@ AVPixelFormat and the project PixelFormat enum.
 - **THEN** 管线继续以软件路径构建,日志记录原因
 
 ### Requirement: 共享设备必须线程安全
-被包装的设备会被多个线程使用:解码线程提交解码与 GPU 特效,渲染线程提交呈现拷贝与绘制,硬件帧按引用计数在任意线程被释放。`WrapExternal` SHALL:
+被包装的设备会被多个线程使用:解码线程提交解码,渲染线程提交 GPU 特效、呈现拷贝与绘制,硬件帧按引用计数在任意线程被释放。`WrapExternal` SHALL:
 
 1. 对被包装设备开启运行时多线程保护(D3D11:`ID3D10Multithread::SetMultithreadProtected(TRUE)`);设备以单线程模式创建、无法开启保护时 SHALL 返回 nullptr。
 2. 在 FFmpeg 设备上下文初始化之前,把一把**递归**锁交给 FFmpeg(D3D11:`AVD3D11VADeviceContext.lock/unlock/lock_ctx`),使 FFmpeg 的解码提交与下载在内部使用这把锁。该锁的生命期 SHALL 绑定 FFmpeg 设备上下文(在其最后一次释放时销毁),而非 GpuDevice 包装对象。
@@ -134,7 +134,7 @@ D3D11 实现 SHALL:
 GPU pass 与其他应用侧 GPU 代码 SHALL 在执行前保存其将修改的命令上下文管线状态,执行后恢复,使与之共享立即上下文的呈现后端(SDL3 只在创建设备时设置一次输入布局、顶点着色器等状态)不受影响。
 
 #### Scenario: GPU 特效后 SDL 正常呈现
-- **WHEN** 解码线程执行 GPU pass 后,渲染线程用 SDL 呈现下一帧
+- **WHEN** 渲染线程执行 GPU pass 后,用 SDL 呈现该帧
 - **THEN** SDL 的输入布局、顶点着色器、常量缓冲、渲染目标、视口等状态与 pass 执行前相同,画面正确
 
 ### Requirement: 呈现适配器

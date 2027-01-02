@@ -33,7 +33,7 @@ Render SHALL 通过 `frame.RawFrame()` 获取底层 `AVFrame*` 以访问帧数�
 
 #### Scenario: 尺寸变化经由渲染线程落地
 - **WHEN** 窗口被缩放
-- **THEN** 新尺寸经命令传递到 VideoSinkNode，由其渲染线程调用 `Resize`，UI 线程不触碰 VideoRenderer
+- **THEN** 新尺寸经命令传递到 VideoSinkNode，由渲染线程（VideoSyncNode 的线程）调用 `Resize`，UI 线程不触碰 VideoRenderer
 
 #### Scenario: 无需原子成员即无竞态
 - **WHEN** 检查 VideoRenderer 的尺寸字段

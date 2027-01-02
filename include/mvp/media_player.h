@@ -37,14 +37,14 @@ struct PipelineInfo {
     std::string video_codec;        // Empty without a video stream
     bool hardware_decoding{false};  // The video decoder runs on the GPU
     std::string renderer;           // SDL render backend, e.g. "direct3d11"
-    int64_t frames_presented{0};    // Video frames shown since Open()
+    int64_t frames_presented{0};    // Video frames put on screen since Open(), redraws included
 };
 
 /// High-level media player built on the graph architecture.
 ///
 /// This is the public API replacement for the old Player class.
 /// Internally constructs a MediaGraph with:
-///   DemuxNode → DecoderNode(video) → VideoSinkNode
+///   DemuxNode → DecoderNode(video) → VideoSyncNode → effects → VideoSinkNode
 ///             → DecoderNode(audio) → AudioSinkNode
 ///
 /// Thread safety: all methods are thread-safe. End-of-stream and runtime
@@ -78,12 +78,15 @@ class MVP_CORE_EXPORT MediaPlayer {
     /// An exact seek starts at once and replaces any seek under way. Keyframe
     /// seeks are for dragging and may come as fast as the mouse moves: while
     /// one is under way only the newest request is kept, and it starts once
-    /// that one is on screen, so the picture keeps changing.
+    /// that one is on screen, so the picture keeps changing. Seeking past the
+    /// end shows the last picture.
     void Seek(double position_seconds, SeekMode mode = SeekMode::kExact);
 
     // --- State queries ---
 
     PlaybackState State() const;
+    /// What the file claims, corrected once the end of its data has been read
+    /// (a truncated file claims more than it has).
     double Duration() const;
     /// Right after a seek this is its target, even while a keyframe seek shows
     /// an earlier picture.
@@ -119,7 +122,7 @@ class MVP_CORE_EXPORT MediaPlayer {
 
     // --- Effect chain ---
     // Changes made while paused (or finished) are shown right away: the frame
-    // on screen is decoded again through the updated chain.
+    // on screen passes through the updated chain again.
 
     /// Snapshot of every effect currently wired into the video pipeline
     /// (id, display name, enabled state, and parameters). Empty if no

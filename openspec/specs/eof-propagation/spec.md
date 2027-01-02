@@ -45,7 +45,7 @@ FrameQueue 的 SerialFrame 结构 SHALL 包含 `bool eof` 字段（默认 false�
 - **THEN** frame 为 nullptr，调用方知晓流已结束
 
 ### Requirement: Renderer notifies Player on EOF
-VideoSinkNode 与 AudioSinkNode SHALL 在拉到当前世代的 EOS buffer、且之前的数据都已呈现/送入设备后，向图的消息总线投递 `kEos`（携带该世代 `serial`）。MediaPlayer 的事件线程 SHALL 按世代汇总：同一世代内所有活跃 sink 都报告后才转为 kFinished；旧世代的 EOS SHALL 被忽略。
+VideoSinkNode 与 AudioSinkNode SHALL 在收到当前世代的 EOS buffer、且之前的数据都已呈现/送入设备后，向图的消息总线投递 `kEos`（携带该世代 `serial`）。MediaPlayer 的事件线程 SHALL 按世代汇总：同一世代内所有活跃 sink 都报告后才转为 kFinished；旧世代的 EOS SHALL 被忽略。
 
 #### Scenario: Video EOF alone does not finish (if audio exists)
 - **WHEN** 视频流报告 EOF 但音频流仍在播放

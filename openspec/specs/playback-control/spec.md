@@ -22,7 +22,7 @@ Pause() 仅在 kPlaying 时生效：SHALL 经 `MediaGraph::SetPaused(true)` 暂�
 - **THEN** `State()` 为 kPaused，`CurrentPosition()` 不再推进，`CaptureFrame()` 返回的帧不变
 
 ### Requirement: Seek flushes graph and repositions
-`Seek(pos, mode)` SHALL 调用 `MediaGraph::Seek(pos, mode)`（Flush → 全部时钟在新世代重置到目标 → 广播 kSeek），并清除已收集的 EOS 与待补的暂停刷新。kIdle/kError 时 SHALL 忽略；kFinished 时 SHALL 转为 kPaused，暂停在目标位置。
+`Seek(pos, mode)` SHALL 调用 `MediaGraph::Seek(pos, mode)`（Flush → 全部时钟在新世代重置到目标 → 广播 kSeek），并清除已收集的 EOS。kIdle/kError 时 SHALL 忽略；kFinished 时 SHALL 转为 kPaused，暂停在目标位置。
 
 `SeekMode::kExact`（默认）SHALL 显示目标位置的帧；`SeekMode::kKeyframe` SHALL 显示目标及之前的最后一个关键帧，只需解码一帧。两种模式下 `CurrentPosition()` 在 seek 后 SHALL 立即等于请求的目标。
 
@@ -33,6 +33,13 @@ Pause() 仅在 kPlaying 时生效：SHALL 经 `MediaGraph::SetPaused(true)` 暂�
 #### Scenario: Keyframe seek shows an earlier picture
 - **WHEN** 关键帧间隔 2 秒的视频暂停时调用 `Seek(13.7, SeekMode::kKeyframe)`
 - **THEN** 屏幕显示 11.7 秒之后、13.7 秒之前的关键帧，`CurrentPosition()` 为 13.7
+
+### Requirement: 越过末尾的 seek 显示最后一帧
+目标晚于数据末尾时，屏幕 SHALL 显示最后一帧。播放中 SHALL 随后转为 kFinished；暂停中 SHALL 保持 kPaused。数据末尾已知后，`CurrentPosition()` SHALL 不超过它。
+
+#### Scenario: seek 到截断文件缺失的部分
+- **WHEN** 播放一个声称 30 秒、数据只有约 12 秒的文件时调用 `Seek(25.0)`
+- **THEN** 屏幕显示最后一帧，状态转为 kFinished，`Duration()` 与 `CurrentPosition()` 约为 12；随后 seek 到其中任意位置都正常显示
 
 ### Requirement: 连续的关键帧 seek 不互相作废
 存在视频流时，关键帧 seek 出画面（`kFirstFrame`）或到达 EOS 之前，后续的关键帧 seek 请求 SHALL NOT 立即执行，只保留最新的一个，待前一个完成后执行。精确 seek SHALL 立即执行，取代在途的 seek 与等待中的请求。等待期间 `CurrentPosition()` SHALL 返回等待中的目标。
@@ -46,7 +53,7 @@ Pause() 仅在 kPlaying 时生效：SHALL 经 `MediaGraph::SetPaused(true)` 暂�
 - **THEN** 立即开始精确 seek，不等在途的关键帧 seek 出画面
 
 ### Requirement: Duration and position queries
-系统 SHALL 提供 Duration()（探测得到的源时长）/ CurrentPosition()（主时钟读数）/ VideoFps() / State() 查询接口，均可在任意线程调用。
+系统 SHALL 提供 Duration()（探测得到的源时长；收到 `kSourceEnd` 且与之相差超过 1 秒时，SHALL 改为已见过的最晚数据末尾）/ CurrentPosition()（主时钟读数）/ VideoFps() / State() 查询接口，均可在任意线程调用。
 
 #### Scenario: Position follows playback
 - **WHEN** 播放 1 秒后查询
@@ -112,7 +119,7 @@ SetPlaybackFinishedCallback 注册的回调 SHALL 在每次播放到结尾（状
 - **THEN** 不建图，随后的 `Open()` 按该选项建图
 
 ### Requirement: 管线诊断信息
-系统 SHALL 提供 `MediaPlayer::GetPipelineInfo()`，返回 `PipelineInfo{video_codec, hardware_decoding, renderer, frames_presented}`：视频解码器名称、是否正在 GPU 解码、SDL 渲染后端名、自 `Open()` 以来已呈现的视频帧数。
+系统 SHALL 提供 `MediaPlayer::GetPipelineInfo()`，返回 `PipelineInfo{video_codec, hardware_decoding, renderer, frames_presented}`：视频解码器名称、是否正在 GPU 解码、SDL 渲染后端名、自 `Open()` 以来呈现视频帧的次数（含重绘）。
 
 #### Scenario: 反映实际解码路径
 - **WHEN** 打开 H.264 文件且设备支持 D3D11VA
@@ -126,7 +133,7 @@ SetPlaybackFinishedCallback 注册的回调 SHALL 在每次播放到结尾（状
 - **THEN** 中心像素的 RGB 与 0x3366CC 相差不超过 4
 
 ### Requirement: 暂停时特效修改即时显示
-暂停或播放结束（kPaused/kFinished）时修改特效参数、启用状态或重置参数，系统 SHALL 让屏幕上的同一帧经新的特效链重新显示（refresh seek：seek 到屏幕帧的 pts，解码器丢弃更早的帧）。同一时刻 SHALL 至多一次刷新在途；刷新上屏（`kFirstFrame`）之前的后续修改 SHALL 合并为一次补充刷新。用户 seek SHALL 取消待补刷新。播放中的修改无需刷新。
+暂停或播放结束（kPaused/kFinished）时修改特效参数、启用状态或重置参数，系统 SHALL 广播 `kRedraw`，让屏幕上的同一帧经新的特效设置重新显示（见 graph-sink-nodes 的 VideoSyncNode）。SHALL NOT 为此 seek 或重新解码：刷新速度只取决于特效与呈现，与关键帧间隔无关。播放中的修改无需刷新，下一帧即采用新设置。
 
 #### Scenario: 暂停时调亮度
 - **WHEN** 暂停后调用 `SetEffectParam("color", "brightness", 0.4f)`
@@ -136,9 +143,13 @@ SetPlaybackFinishedCallback 注册的回调 SHALL 在每次播放到结尾（状
 - **WHEN** 暂停后调用 `SetEffectParam("transform", "flip_h", true)`
 - **THEN** 屏幕帧变为暂停帧的精确镜像
 
-#### Scenario: 连续拖动合并
-- **WHEN** 刷新在途时又连续修改参数多次
-- **THEN** 当前刷新上屏后只再刷新一次，使用最新参数
+#### Scenario: 连续拖动跟手
+- **WHEN** 暂停在距上一个关键帧 19 秒的位置，每 10 ms 修改一次参数
+- **THEN** 画面持续更新，不因关键帧间隔长而变慢
+
+#### Scenario: 播放结束后修改
+- **WHEN** 状态为 kFinished 时修改参数
+- **THEN** 最后一帧以新参数显示，状态仍为 kFinished
 
 ### Requirement: 特效参数重置
 系统 SHALL 提供 `MediaPlayer::ResetEffectParams(effect_id)`，将该特效的所有参数恢复为各自的 `default_value`，启用状态保持不变；未知 `effect_id` SHALL 记录警告并忽略。暂停时同样即时刷新。

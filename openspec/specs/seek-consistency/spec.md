@@ -37,7 +37,7 @@ seek flush 之后，seek 前产生但尚未被消费的数据 SHALL NOT 被当�
 
 隔离 SHALL 通过世代号（seek epoch）实现，而非依赖清空队列 —— 清空只能处理第 2 类。
 
-**帧与包同等对待**：DecoderNode 的输出 SHALL 携带其所解包的世代；VideoSinkNode / AudioSinkNode SHALL NOT 渲染或播放过期世代的帧。
+**帧与包同等对待**：DecoderNode 的输出 SHALL 携带其所解包的世代；VideoSyncNode / AudioSinkNode SHALL NOT 放行或播放过期世代的帧。
 
 #### Scenario: 被唤醒的陈旧包被丢弃
 
@@ -47,7 +47,7 @@ seek flush 之后，seek 前产生但尚未被消费的数据 SHALL NOT 被当�
 #### Scenario: 被唤醒的陈旧帧被丢弃
 
 - **WHEN** 暂停状态下 seek，解码线程正阻塞在帧链路的 Push 上、手中持有一帧 pre-seek 数据
-- **THEN** 该帧 SHALL 因世代落后而被丢弃，VideoSinkNode SHALL NOT 显示它
+- **THEN** 该帧 SHALL 因世代落后而被丢弃，VideoSyncNode SHALL NOT 放行它
 
 #### Scenario: 暂停态 seek 显示目标帧
 

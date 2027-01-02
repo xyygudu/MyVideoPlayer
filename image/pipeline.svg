@@ -20,28 +20,31 @@
   <text class="heading" x="28" y="36">播放器 MediaPlayer</text>
   <g>
     <rect class="end" x="30" y="83" width="120" height="40"/>
-    <rect class="node" x="200" y="54" width="130" height="40"/>
-    <rect class="node" x="380" y="54" width="130" height="40"/>
-    <rect class="node" x="560" y="54" width="130" height="40"/>
+    <rect class="node" x="200" y="54" width="110" height="40"/>
+    <rect class="node" x="342" y="54" width="110" height="40"/>
+    <rect class="node" x="484" y="54" width="110" height="40"/>
+    <rect class="node" x="626" y="54" width="110" height="40"/>
     <rect class="end" x="780" y="54" width="150" height="40"/>
-    <rect class="node" x="200" y="120" width="130" height="40"/>
+    <rect class="node" x="200" y="120" width="110" height="40"/>
     <rect class="end" x="780" y="120" width="150" height="40"/>
   </g>
   <text class="name" x="90" y="108">Demux</text>
-  <text class="name" x="265" y="79">视频解码</text>
-  <text class="name" x="445" y="79">画面变换</text>
-  <text class="name" x="625" y="79">颜色调整</text>
+  <text class="name" x="255" y="79">视频解码</text>
+  <text class="name" x="397" y="79">视频同步</text>
+  <text class="name" x="539" y="79">画面变换</text>
+  <text class="name" x="681" y="79">颜色调整</text>
   <text class="name" x="855" y="79">VideoSink</text>
-  <text class="name" x="265" y="145">音频解码</text>
+  <text class="name" x="255" y="145">音频解码</text>
   <text class="name" x="855" y="145">AudioSink</text>
   <path class="flow" d="M150 95 H175 V74 H198"/>
   <path class="flow" d="M150 111 H175 V140 H198"/>
-  <path class="flow" d="M330 74 H378"/>
-  <path class="flow" d="M510 74 H558"/>
-  <path class="flow" d="M690 74 H778"/>
-  <path class="flow" d="M330 140 H778"/>
-  <path class="flow" d="M855 120 V96" stroke-dasharray="4 3"/>
-  <text class="hint" x="790" y="112">音频主时钟</text>
+  <path class="flow" d="M310 74 H340"/>
+  <path class="flow" d="M452 74 H482"/>
+  <path class="flow" d="M594 74 H624"/>
+  <path class="flow" d="M736 74 H778"/>
+  <path class="flow" d="M310 140 H778"/>
+  <path class="flow" d="M855 120 V107 H397 V96" stroke-dasharray="4 3"/>
+  <text class="hint" x="625" y="123">音频主时钟</text>
 
   <!-- Transcoder -->
   <rect class="panel" x="10" y="192" width="940" height="170"/>

@@ -1,5 +1,7 @@
 #include "mvp/source_probe.h"
 
+#include <cstdint>
+#include <optional>
 #include <string>
 
 extern "C" {
@@ -11,6 +13,8 @@ extern "C" {
 }
 #include <spdlog/spdlog.h>
 
+#include "probe/truncated_input.h"
+
 namespace mvp {
 
 namespace {
@@ -18,6 +22,12 @@ namespace {
 void FillContainerMeta(AVFormatContext* fmt_ctx, SourceInfo& info) {
     if (fmt_ctx->duration != AV_NOPTS_VALUE) {
         info.duration = static_cast<double>(fmt_ctx->duration) / AV_TIME_BASE;
+    }
+    if (const std::optional<int64_t> end = TruncatedEnd(fmt_ctx)) {
+        const int64_t start = fmt_ctx->start_time != AV_NOPTS_VALUE ? fmt_ctx->start_time : 0;
+        const double duration = static_cast<double>(*end - start) / AV_TIME_BASE;
+        SPDLOG_WARN("SourceProbe: the file is incomplete, {:.2f}s of {:.2f}s", duration, info.duration);
+        info.duration = duration;
     }
     if (fmt_ctx->iformat && fmt_ctx->iformat->name) {
         info.format_name = fmt_ctx->iformat->name;
