@@ -148,6 +148,7 @@ bool DemuxNode::OpenFile() {
     if (lead_stream >= 0 && lead_stream < static_cast<int>(format_ctx_->nb_streams)) {
         last_seekable_us_ = TruncatedStreamEnd(format_ctx_, lead_stream);
     }
+    reader_.emplace(format_ctx_, video_stream_index_);
     return true;
 }
 
@@ -270,6 +271,7 @@ std::vector<OutputPort*> DemuxNode::Outputs() {
 }
 
 void DemuxNode::CloseFormatContext() {
+    reader_.reset();
     if (format_ctx_) {
         avformat_close_input(&format_ctx_);
         format_ctx_ = nullptr;
@@ -287,8 +289,7 @@ bool DemuxNode::HandlePendingSeek() {
     // Positions live on the rebased timeline; the container's is offset.
     const int64_t wanted = static_cast<int64_t>(pos * AV_TIME_BASE) + start_offset_us_;
     const int64_t target = std::min(wanted, last_seekable_us_.value_or(wanted));
-    // Nearest keyframe at or before the target; decoders drop up to it.
-    const int ret = avformat_seek_file(format_ctx_, -1, INT64_MIN, target, target, 0);
+    const int ret = reader_->SeekTo(target);  // Decoders drop what comes before the target.
     if (ret < 0) {
         SPDLOG_WARN("DemuxNode: seek to {:.2f}s failed: {}", pos, AvErrorString(ret));
     } else {
@@ -467,7 +468,7 @@ void DemuxNode::DemuxLoop() {
         }
 
         AVPacketPtr pkt;
-        const int ret = av_read_frame(format_ctx_, pkt.get());
+        const int ret = reader_->Read(&pkt);
         if (ret >= 0) {
             read_errors = 0;
             if (!RoutePacket(std::move(pkt), video_port, audio_port)) {

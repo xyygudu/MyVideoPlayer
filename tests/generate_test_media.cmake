@@ -139,6 +139,8 @@ make_codec_clip("${D}/av1.mkv" libsvtav1 aac -pix_fmt yuv420p -preset 12)
 make_codec_clip("${D}/vp9_opus.webm" libvpx-vp9 libopus -deadline realtime -cpu-used 8 -b:v 1M)
 make_codec_clip("${D}/mpeg2_mp2.ts" mpeg2video mp2 -b:v 2M -f mpegts)
 make_codec_clip("${D}/mjpeg_pcm.avi" mjpeg pcm_s16le -pix_fmt yuvj422p -q:v 4)
+# Open GOPs: keyframes are followed by frames that are shown before them.
+make_codec_clip("${D}/open_gop.mp4" mpeg2video aac -b:v 2M -bf 2 -g 24)
 
 file(REMOVE "${D}/seg_a.ts" "${D}/seg_b.ts" "${D}/seg_c.ts" "${D}/seg_d.ts")
 file(WRITE "${D}/media.stamp" "generated\n")

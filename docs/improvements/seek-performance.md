@@ -419,3 +419,21 @@ h264 解码器 `avcodec_flush_buffers` 后 `context_initialized=0`，下一个�
 ### 改进建议（参考 MPV `hr-seek-framedrop`）
 
 对硬解同样在追赶期设置 `AVDISCARD_NONREF`，到达目标后恢复；验证点：连续拖动 20 次以上 surface 占用（日志 surface 索引）不增长、无 FFmpeg 报错、目标帧若为非参考 B 帧时首帧落点可接受（最多晚一个 B 帧）。
+
+---
+
+## 12. 悬停预览图在没有索引的文件上可能偏后
+
+> 记录时间：2027-01-02
+
+### 问题
+
+`KeyframeDecoder::SeekTo` 直接使用 `av_seek_frame`，在 TS 等没有索引的容器里会停在两个关键帧之间，随后显示的是**下一个**关键帧。播放侧的同一问题已由 `PacketReader` 解决（此前精确 seek 会偏后最多一个关键帧间隔，实测达 4 秒），预览没有跟着改。
+
+### 影响场景
+
+- **TS / M2TS 的悬停预览与缩略图**：预览图比鼠标所指的时间晚，与松手后看到的画面对不上
+
+### 改进建议（参考 DemuxNode 现有做法）
+
+`KeyframeDecoder` 改用 `PacketReader` 的 `SeekTo` / `Read`，与播放共用同一套定位规则。改前先测大码率 TS 的预览耗时：定位需要多读几秒数据。

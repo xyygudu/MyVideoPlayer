@@ -160,6 +160,26 @@ TEST_F(MediaPlayerTest, ExactSeekLandsOnEveryKindOfFrame) {
     }
 }
 
+// Demuxers go to a keyframe by decoding time, or without an index to anywhere
+// between two: the next keyframe they came across was often shown too late.
+TEST_F(MediaPlayerTest, ExactSeekLandsOnTheTargetInEveryContainer) {
+    constexpr double kInterval = 0.04;
+    for (const char* clip : {"open_gop.mp4", "ts_offset10.ts", "mpeg2_mp2.ts"}) {
+        SCOPED_TRACE(clip);
+        OpenAndPlay(clip);
+        PauseAndCapture();
+        for (const double target : {0.31, 1.3, 1.86, 1.9, 1.94, 2.5, 3.7, 0.0, 0.9}) {
+            const int64_t before = player_.GetPipelineInfo().frames_presented;
+            player_.Seek(target);
+            EXPECT_TRUE(WaitUntil([&] { return player_.GetPipelineInfo().frames_presented > before; }, 2s)) << target;
+            const double shown = player_.CaptureFrame().pts;
+            EXPECT_GE(shown, target - 0.001);
+            EXPECT_LE(shown, target + kInterval + 0.001);
+        }
+        player_.Close();
+    }
+}
+
 // Each seek used to discard the picture the one before was about to show, so
 // the screen stood still for as long as the requests kept coming.
 TEST_F(MediaPlayerTest, EndlessKeyframeSeeksKeepShowingPictures) {

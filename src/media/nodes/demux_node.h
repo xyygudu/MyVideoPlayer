@@ -17,6 +17,7 @@
 #include "graph/media_buffer.h"
 #include "graph/node.h"
 #include "graph/port.h"
+#include "probe/packet_reader.h"
 
 struct AVFormatContext;
 struct AVPacket;
@@ -42,8 +43,8 @@ struct DemuxOptions {
 ///   -1 means no stream of that type. Output ports are created immediately.
 /// - Open: opens the file; Negotiate then only reads codecpar
 /// - Start: launches DemuxLoop thread
-/// - Seek: OnCommand(kSeek) records the target; the worker thread executes
-///   avformat_seek_file
+/// - Seek: OnCommand(kSeek) records the target; the worker thread goes to
+///   the last keyframe shown at or before it (see PacketReader)
 /// - Timeline: packet timestamps are rebased so the container start time is
 ///   0 (mpv's rebase-start-time), so positions, seeks and the clock agree for
 ///   MPEG-TS and other sources that do not start at zero
@@ -134,6 +135,7 @@ class DemuxNode : public INode {
 
     // FFmpeg state (owned, allocated in Prepare, freed in Stop)
     AVFormatContext* format_ctx_{nullptr};
+    std::optional<PacketReader> reader_;  // On format_ctx_ while it is open
     int audio_stream_index_{-1};
     int video_stream_index_{-1};
 

@@ -15,7 +15,7 @@ DemuxNode SHALL 提供：
 - `Start()`：启动内部线程循环调用 `av_read_frame()`
 - ThreadingMode：Active
 
-DemuxNode SHALL 实现 seek：Flush() 时丢弃内部缓冲，工作线程在下次循环时执行 `avformat_seek_file()`。
+DemuxNode SHALL 实现 seek：Flush() 时丢弃内部缓冲，工作线程在下次循环时定位到目标及之前的关键帧（见「从目标之前的关键帧开始读」）。
 
 #### Scenario: Demux routes video/audio packets to separate ports
 - **WHEN** 输入文件含 1 个视频流和 1 个音频流
@@ -56,6 +56,23 @@ DemuxNode SHALL 将每个输出包的 pts/dts 减去容器 `start_time`，使时
 #### Scenario: 起点为 10 秒的 TS
 - **WHEN** 播放时间戳从 10 秒开始的 TS 文件
 - **THEN** 起播时 `CurrentPosition()` 与屏幕帧 pts 都小于 2 秒，`Duration()` 约为文件实际时长
+
+### Requirement: 从目标之前的关键帧开始读
+选中视频流时，seek 之后读到的第一个视频关键帧 SHALL 是**显示时间**不晚于目标的关键帧，使目标及之后的每一帧都能解码。解复用器自身不保证这一点：它按解码时间定位，开放式 GOP 的关键帧可能显示在目标之后；没有索引的容器（MPEG-TS、MPEG-PS）会停在两个关键帧之间的任意位置。
+
+`PacketReader::SeekTo()` SHALL 在定位后预读到下一个关键帧，来得太晚时从更早的位置重试，退后距离逐次加倍，最多 16 秒；预读的包 SHALL 随后按原顺序交出，不重复也不丢失。目标早于第一个关键帧时 SHALL 从文件开头读起；在范围内找不到关键帧时 SHALL 退回解复用器给出的位置。
+
+#### Scenario: 目标落在显示于关键帧之前的帧上
+- **WHEN** 关键帧显示于 0.96 秒，其后解码的帧显示于 0.88 与 0.92 秒，精确 seek 到 0.9 秒
+- **THEN** 从上一个关键帧开始读，屏幕显示 0.92 秒的帧
+
+#### Scenario: 没有索引的 TS
+- **WHEN** 关键帧间隔 2 秒的 TS，精确 seek 到 1.3 秒
+- **THEN** 屏幕显示 1.3 秒处的帧，而不是 2 秒处的下一个关键帧
+
+#### Scenario: 回到 TS 的开头
+- **WHEN** 第一个关键帧的解码时间早于容器的 `start_time`，seek 到 0
+- **THEN** 从第一个关键帧开始读
 
 ### Requirement: DemuxNode 上报数据真正结束的位置
 容器声称的时长可能与数据不符（例如下载不完整的文件）。读到文件末尾时，DemuxNode SHALL 在 EOS 之前向总线投递 `kSourceEnd`，`pts` 为最近一次重定位以来送出的包的最晚结束时间。此间没有送出任何包，或容器带 `AVFMT_TS_DISCONT` 标志（时间戳可能跳变）时，SHALL 不投递。
